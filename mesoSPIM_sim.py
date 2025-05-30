@@ -3,16 +3,16 @@ import sys
 
 #Pass in config file via terminal
 configFilename = sys.argv[1]
-configDict = jsonLoader.loadConfig(configFilename)
+config = jsonLoader.loadConfig(configFilename)
 
 #Load trim sims, recoilTrees
-trimDataDict = dataLoader.loadTRIM(configDict)
-recoilDataDict = dataLoader.loadROOT(configDict)
+trimData = dataLoader.loadTRIM(config)
+recoilData = dataLoader.loadROOT(config)
 
 #Replace recoils with TRIM tracks, voxelize
-tracks = trackProcessor(recoilDataDict,trimDataDict,configDict)
+tracks = trackProcessor(recoilData,trimData,config)
 
 #Apply noise, PSF, Beer's law, etc.
-images = imageGenerator(tracks)
+images = imageGenerator(tracks,config)
 
 #Save output file
