@@ -1,52 +1,43 @@
 {
-  "outputName": "output/fake_meso_image.h5",
+  "output_name": "output/fake_meso_image.h5",
+  "run_time_days": 2.0,
+  "nThreads": 15,
 
-  "MCSimParams": [
+  "mc_sim_params": [
     {
-      "inputFile": "data/recoilTree.root",
-      "rate_per_day": 1200,
-      "label": "cosmic_muons"
-    },
-    {
-      "inputFile": "data/recoilTree_signal.root",
-      "rate_per_day": 800,
-      "label": "neutrino_signal"
+      "input_file": "data/mcnp/recoilTree.root",
+      "events_per_cm3_per_day": 12000,
+      "label": "AmBe"
     }
   ],
 
-  "trimParams": [
+  "trim_params": [
     {
-      "particle": "proton",
-      "trimFile": "data/proton_TRIM.root",
-      "colorCenterFudgeFactor": 1.1
-    },
-    {
-      "particle": "alpha",
-      "trimFile": "data/alpha_TRIM.root",
-      "colorCenterFudgeFactor": 0.9
+      "pdg_code": 1000030060,
+      "input_file": "data/trim/6Li.root",
+      "cc_per_vacancy": 0.1
     }
   ],
 
-  "mesoSPIMParams": {
-    "crystal_size_um": [4096, 2304, 800],
-    "pixel_size_um": [1.0, 1.0, 5.0],
-    "attenuationLength_um": 500.0,
+  "mesoSPIM_params": {
+    "image_size_pixels": [4096, 2304],
+    "pixel_size_um": 1.0,
+    "num_slices_z": 100,
+    "slice_depth_um": 5.0,
 
-    "PSFParams": {
-      "sigma_xy_um": 2.0,
-      "sigma_z_um": 6.0
-    },
+    "psf_xy_um": 2.0,
+    "psf_z_um": 6.0,
 
-    "noiseParams": {
-      "exposureTime_s": 0.8,
-      "readoutNoiseRMS": 0.3,
-      "darkCurrentRate": 0.006,
-      "enableDarkCurrent": true,
-      "enableReadoutNoise": true
+    "noise_params": {
+      "exposure_time_s": 0.8,
+      "readout_noise_rms": 0.3,
+      "dark_current_rate": 0.006,
+      "enable_dark_current": true,
+      "enable_readout_noise": true
     }
   },
 
   "plottingParams": {
-    "colorMode": "fixed_colormap",  //"pdg", "mc_label", "fixed_colormap"
+    "color_mode": "fixed_colormap"
   }
 }

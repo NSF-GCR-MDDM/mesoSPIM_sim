@@ -1,18 +1,24 @@
-from utils import jsonLoader, dataLoader, imageGenerator, trackProcessor
+from utils import configLoader, dataLoader, imageGenerator, trackProcessor
 import sys
+import os
 
+os.environ["OMP_NUM_THREADS"] = '1'
 #Pass in config file via terminal
 configFilename = sys.argv[1]
-config = jsonLoader.loadConfig(configFilename)
+config = configLoader.loadConfig(configFilename)
+print("Loaded config!")
 
 #Load trim sims, recoilTrees
-trimData = dataLoader.loadTRIM(config)
-recoilData = dataLoader.loadROOT(config)
+dataLoader.loadTrimSim(config)
+recoilData = dataLoader.loadMCSim(config)
+print("Loaded mc sim and trim files!")
 
-#Replace recoils with TRIM tracks, voxelize
-tracks = trackProcessor(recoilData,trimData,config)
+#Replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
+tracks = trackProcessor.trackProcessor(config)
+print("Generated tracks!")
 
-#Apply noise, PSF, Beer's law, etc.
-images = imageGenerator(tracks,config)
+#Voxelize, apply noise, PSF, Beer's law, etc.
+#images = MesoSPIMImageGenerator(tracks,config)
+print("Made mesosSPIM images!")
 
 #Save output file
