@@ -1,0 +1,52 @@
+{
+  "outputName": "output/fake_meso_image.h5",
+
+  "MCSimParams": [
+    {
+      "inputFile": "data/recoilTree.root",
+      "rate_per_day": 1200,
+      "label": "cosmic_muons"
+    },
+    {
+      "inputFile": "data/recoilTree_signal.root",
+      "rate_per_day": 800,
+      "label": "neutrino_signal"
+    }
+  ],
+
+  "trimParams": [
+    {
+      "particle": "proton",
+      "trimFile": "data/proton_TRIM.root",
+      "colorCenterFudgeFactor": 1.1
+    },
+    {
+      "particle": "alpha",
+      "trimFile": "data/alpha_TRIM.root",
+      "colorCenterFudgeFactor": 0.9
+    }
+  ],
+
+  "mesoSPIMParams": {
+    "crystal_size_um": [4096, 2304, 800],
+    "pixel_size_um": [1.0, 1.0, 5.0],
+    "attenuationLength_um": 500.0,
+
+    "PSFParams": {
+      "sigma_xy_um": 2.0,
+      "sigma_z_um": 6.0
+    },
+
+    "noiseParams": {
+      "exposureTime_s": 0.8,
+      "readoutNoiseRMS": 0.3,
+      "darkCurrentRate": 0.006,
+      "enableDarkCurrent": true,
+      "enableReadoutNoise": true
+    }
+  },
+
+  "plottingParams": {
+    "colorMode": "fixed_colormap",  //"pdg", "mc_label", "fixed_colormap"
+  }
+}
