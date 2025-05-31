@@ -14,11 +14,12 @@ recoilData = dataLoader.loadMCSim(config)
 print("Loaded mc sim and trim files!")
 
 #Replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
-tracks = trackProcessor.trackProcessor(config)
+trackInfo = trackProcessor.trackProcessor(config)
 print("Generated tracks!")
 
-#Voxelize, apply noise, PSF, Beer's law, etc.
-#images = MesoSPIMImageGenerator(tracks,config)
+#Voxelize, apply noise, PSF, etc.
+#images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
+images,maps = imageGenerator.makeMesoSPIMImages(trackInfo,config)
 print("Made mesosSPIM images!")
 
 #Save output file

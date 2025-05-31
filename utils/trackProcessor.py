@@ -42,13 +42,8 @@ def sample_trim_track(trim_sim, energy, energy_width_MeV=0.002):
 @njit
 def getRotatedCoords(items):
     
-    us = items[0]
-    vs = items[1]
-    ws = items[2]
-    xs = items[3]
-    ys = items[4]
-    zs = items[5]
-    
+    us, vs, ws, xs, ys, zs = items
+
     sinThetaCutoff = 0.00000174532
     n = len(xs)
 
@@ -87,7 +82,7 @@ def getRotatedCoords(items):
     return xs_out, ys_out, zs_out
 
 def trackProcessor(config):
-  #Calculate volume we're imaging TODO: This isn't that generic if we're talking TEM images, for example
+  #Calculate volume we're imaging TODO: This isn't that generic if we're talking TEM images, for example. May want to change var name
   xmin_um = -config.image_size_pixels[0]*config.pixel_size_um/2.
   xmax_um = config.image_size_pixels[0]*config.pixel_size_um/2.
   ymin_um = -config.image_size_pixels[1]*config.pixel_size_um/2.
@@ -95,7 +90,7 @@ def trackProcessor(config):
   zmin_um = 0
   zmax_um = config.num_slices_z*config.slice_depth_um
 
-  imaged_volume_um3 = config.image_size_pixels[0]**config.pixel_size_um*config.image_size_pixels[1]**config.pixel_size_um*config.num_slices_z*config.slice_depth_um
+  imaged_volume_um3 = config.image_size_pixels[0]*config.pixel_size_um*config.image_size_pixels[1]**config.pixel_size_um*config.num_slices_z*config.slice_depth_um
   imaged_volume_cm3 = imaged_volume_um3*math.pow(10,-12)
   
   #Will hold our tracks:
@@ -111,12 +106,6 @@ def trackProcessor(config):
   for sim in config.MC_sims:
     events_to_gen = int(round(sim.events_per_cm3_per_day * config.run_time_days * imaged_volume_cm3))
 
-    #Calculate how many events to generate based on volume, time, and events_per_cm3_per_day
-    #Pick events_to_gen locations randomly within imaged volume (xmin, ymin, zmin, etc.)
-    x_locs_um = np.random.uniform(xmin_um, xmax_um, events_to_gen)
-    y_locs_um = np.random.uniform(ymin_um, ymax_um, events_to_gen)
-    z_locs_um = np.random.uniform(zmin_um, zmax_um, events_to_gen)
-
     #Sample events_to_gen entries from MC sim. Get energies, pdgs, us, vs, ws
     sampled_indices = np.random.randint(0,sim.pdg_codes.size,events_to_gen)
 
@@ -126,7 +115,7 @@ def trackProcessor(config):
     sampled_vs = sim.vs[sampled_indices]
     sampled_ws = sim.ws[sampled_indices]
 
-    #Vectorized rotation + offset, through out parts outside range - TODO: do we want to do offseting and rotating in two steps to try to more efficient?
+    #Load trim tracks into lists
     unique_pdg_codes = np.unique(sampled_pdg_codes)
     for pdg_code in unique_pdg_codes:
        if pdg_code in config.Trim_pdg_codes:
@@ -145,7 +134,6 @@ def trackProcessor(config):
 
           xs, ys, zs, nVacancies, track_energy = result
 
-          #HOW TO HANDLE NONE SINCE YOU DIDNT WANT ME TO RETURN EMPTY LISTS
           all_pdg_codes.append(pdg_code)
           all_xs_nm.append(xs)
           all_ys_nm.append(ys)
@@ -170,22 +158,59 @@ def trackProcessor(config):
   all_ws = all_ws/norms
   print("Normalized directions")
 
-  #Rotate #TODO multiprocessing call
+  #Rotate TRIM tracks
   p = multiprocessing.Pool(config.nThreads)
-
   items = [(all_us[i],all_vs[i],all_ws[i],all_xs_nm[i],all_ys_nm[i],all_zs_nm[i]) for i in range(0,all_us.size)]
   results=list(tqdm.tqdm(p.imap_unordered(getRotatedCoords,items,chunksize=50),total=(all_us.size),disable=False))
   p.close()
   p.join()
   print("Rotated TRIM tracks to match directions")
+  rotated_xs_nm, rotated_ys_nm, rotated_zs_nm = zip(*results)
+  nTracks = len(rotated_xs_nm)
 
-  #Apply offset TODO
-  
+  #Offset trim tracks
+  sampled_xs_origins_nm = np.random.uniform(xmin_um, xmax_um, nTracks)*1000
+  sampled_ys_origins_nm = np.random.uniform(ymin_um, ymax_um, nTracks)*1000
+  sampled_zs_origins_nm = np.random.uniform(zmin_um, zmax_um, nTracks)*1000
+  offset_xs_nm = [rotated_xs_nm[i] + sampled_xs_origins_nm[i] for i in range(nTracks)]
+  offset_ys_nm = [rotated_ys_nm[i] + sampled_ys_origins_nm[i] for i in range(nTracks)]
+  offset_zs_nm = [rotated_zs_nm[i] + sampled_zs_origins_nm[i] for i in range(nTracks)]
   print("Applied track offsets")
 
-  #Remove coordinates outside imaged volume TODO
+  #Remove coordinates outside imaged volume
+  final_track_xs = []
+  final_track_ys = []
+  final_track_zs = []
+  final_track_nVacancies = []
+  final_track_pdg_codes = []
+  final_track_trim_energies = []
+  final_track_recoil_energies = []
+  for i in range(0,nTracks):
+    xs=offset_xs_nm[i]
+    ys=offset_ys_nm[i]
+    zs=offset_zs_nm[i]
+    nVacs=all_nVacancies[i]
+    mask = ((xs >= xmin_um*1000) & (xs <= xmax_um*1000) &
+            (ys >= ymin_um*1000) & (ys <= ymax_um*1000) &
+            (zs >= zmin_um*1000) & (zs <= zmax_um*1000))
+    if np.count_nonzero(mask) == 0:
+      continue
+    final_track_xs.append(xs[mask])
+    final_track_ys.append(ys[mask])
+    final_track_zs.append(zs[mask])
+    final_track_nVacancies.append(nVacs[mask])
+    final_track_pdg_codes.append(all_pdg_codes[i])
+    final_track_trim_energies.append(all_trim_energies[i])
+    final_track_recoil_energies.append(all_recoil_energies[i])
   print("Clipped tracks extending beyond image")
 
-  #Return tracks, true parameters TODO
-
-  return
+  #Return tracks, true parameters
+  return {
+    "pdg_codes": np.array(final_track_pdg_codes),
+    "trim_energies": np.array(final_track_trim_energies),
+    "recoil_energies": np.array(final_track_recoil_energies),
+    "xs_nm": final_track_xs,
+    "ys_nm": final_track_ys,
+    "zs_nm": final_track_zs,
+    "nVacancies": final_track_nVacancies
+  }
