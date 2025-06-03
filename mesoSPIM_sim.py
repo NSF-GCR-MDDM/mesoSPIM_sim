@@ -9,7 +9,7 @@ config = configLoader.loadConfig(configFilename)
 print("Loaded config!")
 
 #Load trim sims, recoilTrees
-dataLoader.loadTrimSim(config)
+dataLoader.loadTrimSim(config.Trim_sims,config.trimTreeName)
 recoilData = dataLoader.loadMCSim(config)
 print("Loaded mc sim and trim files!")
 

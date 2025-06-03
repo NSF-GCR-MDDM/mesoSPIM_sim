@@ -1,16 +1,17 @@
 import uproot as up
 import numpy as np
 
-def loadTrimSim(config):
-  for sim in config.Trim_sims:
+def loadTrimSim(Trim_sims,trimTreeName):
+  for sim in Trim_sims:
     trimFile = up.open(sim.input_file)
-    tree = trimFile[config.trimTreeName]
-    arrs = tree.arrays(["energy_keV","xs_nm","ys_nm","zs_nm","nVacs"],library="np")
+    tree = trimFile[trimTreeName]
+    arrs = tree.arrays(["energy_keV","xs_nm","ys_nm","zs_nm","nVacs","dEs"],library="np")
     sim.energies_MeV = arrs["energy_keV"]/1000.
     sim.xs_nm = arrs["xs_nm"]
     sim.ys_nm = arrs["ys_nm"]
     sim.zs_nm = arrs["zs_nm"]
     sim.nVacancies = arrs["nVacs"]
+    sim.dEs_MeV = arrs["dEs"]/1.e6 
     sim.isSorted = np.all(np.diff(sim.energies_MeV) >= 0)
     trimFile.close()
     print(f"Loaded {sim.input_file}")

@@ -16,6 +16,7 @@ class TrimSim:
     self.ys_nm = []
     self.zs_nm = []
     self.nVacancies = []
+    self.depEnergies_MeV = []
     self.isSorted = False
 
 class MCSim:
