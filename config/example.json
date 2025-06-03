@@ -2,6 +2,7 @@
   "output_name": "output/fake_meso_image.h5",
   "run_time_days": 2.0,
   "nThreads": 15,
+  "crystal_dims_cm": [1,1,1],
 
   "mc_sim_params": [
     {

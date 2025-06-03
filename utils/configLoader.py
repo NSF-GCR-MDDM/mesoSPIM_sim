@@ -33,8 +33,9 @@ class MCSim:
     self.ws = []
 
 class Config:
-  def __init__(self,output_name,run_time_days,MCSims_block,trim_block,mesoSPIM_block,plotting_block,nThreads,trimTreeName=trimTreeName,mcTreeName=mcTreeName):
+  def __init__(self,output_name,crystal_dims_cm,run_time_days,MCSims_block,trim_block,mesoSPIM_block,plotting_block,nThreads,trimTreeName=trimTreeName,mcTreeName=mcTreeName):
     self.output_name = output_name
+    self.crystal_dims_cm = crystal_dims_cm
     self.run_time_days = run_time_days
     self.trimTreeName = trimTreeName
     self.mcTreeName = mcTreeName
@@ -85,7 +86,7 @@ def loadConfig(filename):
     sys.exit()
 
   # Validate top-level keys
-  required_keys = ["output_name","run_time_days","mc_sim_params", "trim_params", "mesoSPIM_params"]
+  required_keys = ["output_name","crystal_dims_cm","run_time_days","mc_sim_params", "trim_params", "mesoSPIM_params"]
   for key in required_keys:
     if key not in data:
       print(f"Error! Config missing required key: '{key}'")
@@ -100,6 +101,11 @@ def loadConfig(filename):
   if outputName=="":
     print(f"Error! output_name is {outputName}, cannot be blank!")
     sys.exit()
+
+  crystal_dims_cm = data["crystal_dims_cm"]
+  if not len(crystal_dims_cm)==3:
+    print("Error! Must pass in three dimensions for crystal size.")
+    sys.exit() #TODO catch negative vals? TODO: Check crystal size > imaged size
 
   runTimeDays = data["run_time_days"]
   if float(runTimeDays)<=0:
@@ -162,5 +168,5 @@ def loadConfig(filename):
       print(f"Error! Config missing required key: '{key}'")
       sys.exit(1)
 
-  config = Config(outputName,runTimeDays,MCSims_block,trim_block,mesoSPIM_block,plotting_block,nThreads)
+  config = Config(outputName,crystal_dims_cm,runTimeDays,MCSims_block,trim_block,mesoSPIM_block,plotting_block,nThreads)
   return config

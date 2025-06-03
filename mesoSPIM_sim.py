@@ -19,7 +19,7 @@ print("Generated tracks!")
 
 #Voxelize, apply noise, PSF, etc.
 #images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
-images,maps = imageGenerator.makeMesoSPIMImages(trackInfo,config)
+images,source_maps,pdg_maps = imageGenerator.makeMesoSPIMImages(trackInfo,config)
 print("Made mesosSPIM images!")
 
 #Save output file
