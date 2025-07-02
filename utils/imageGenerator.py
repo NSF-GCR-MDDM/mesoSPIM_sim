@@ -11,17 +11,17 @@ def makeMesoSPIMImages(tracks, config):
 
   images = np.zeros((Nx, Ny, Nz), dtype=np.float32)
 
+  #TODO: can probably multithread this
   for track in tracks:
-      # Apply fudge factor
-      ff = fudge_factors.get(track.pdg_code, 1.0)
-      vals = track.track_nVacancies * ff
+    # Apply fudge factor
+    ff = fudge_factors.get(track.pdg_code, 1.0)
+    vals = track.track_nVacancies * 1
 
-      ix = ((track.track_xs_nm / 1000 - xmin_um) / config.pixel_size_um).astype(int)
-      iy = ((track.track_ys_nm / 1000 - ymin_um) / config.pixel_size_um).astype(int)
-      iz = ((track.track_zs_nm / 1000 - zmin_um) / config.slice_depth_um).astype(int)
+    ix = ((track.track_xs_nm / 1000 - xmin_um) / config.pixel_size_um).astype(int)
+    iy = ((track.track_ys_nm / 1000 - ymin_um) / config.pixel_size_um).astype(int)
+    iz = ((track.track_zs_nm / 1000 - zmin_um) / config.slice_depth_um).astype(int)
 
-      np.add.at(images, (ix, iy, iz), vals)
-      
+    np.add.at(images, (ix, iy, iz), vals)
   #PSF
 
   #Generate noise mask

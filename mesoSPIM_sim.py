@@ -1,25 +1,33 @@
-from utils import configLoader, dataLoader, imageGenerator, trackProcessor
+from utils import configLoader, dataLoader, imageGenerator, trackProcessor, plotter
 import sys
 import os
+import numpy as np
 
+#If using multithreading in python, explicitly set this to '1'
 os.environ["OMP_NUM_THREADS"] = '1'
-#Pass in config file via terminal
-configFilename = sys.argv[1]
-config = configLoader.loadConfig(configFilename)
-print("Loaded config!")
+if __name__ == "__main__":
+  #Pass in config file via terminal
+  configFilename = sys.argv[1]
+  config = configLoader.loadConfig(configFilename)
+  print("Loaded config!")
 
-#Load trim sims, recoilTrees
-dataLoader.loadTrimSim(config.Trim_sims,config.trimTreeName)
-recoilData = dataLoader.loadMCSim(config)
-print("Loaded mc sim and trim files!")
+  #Load trim sims, recoilTrees
+  dataLoader.loadTrimSim(config.Trim_sims)
+  recoilData = dataLoader.loadMCSim(config)
+  print("Loaded mc sim and trim files!")
 
-#Replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
-trackInfo = trackProcessor.trackProcessor(config)
-print("Generated tracks!")
+  #Replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
+  trackInfo = trackProcessor.trackProcessor(config)
+  print("Generated tracks!")
 
-#Voxelize, apply noise, PSF, etc.
-#images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
-images,source_maps,pdg_maps = imageGenerator.makeMesoSPIMImages(trackInfo,config)
-print("Made mesosSPIM images!")
+  #Voxelize, apply noise, PSF, etc.
+  #images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
+  images = imageGenerator.makeMesoSPIMImages(trackInfo,config)
+  print("Made mesosSPIM images!")
+  print(images.shape)
+  #Plotting
+  for z_idx in range(0,images.shape[2]):
+    print(np.count_nonzero(images[:,:,z_idx]))
+    plotter.plotImage(images[:,:,z_idx].T)
 
-#Save output file
+  #Save output file   

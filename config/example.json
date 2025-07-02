@@ -1,33 +1,54 @@
 {
-  "output_name": "output/fake_meso_image.h5",
-  "run_time_days": 2.0,
+  "output_name": "output/sim_meso_image.h5",
+  "run_time_days": 0.01,
   "nThreads": 15,
-  "crystal_dims_cm": [1,1,1],
+  "crystal_dims_cm": [0.4096,0.2304,0.1],
 
   "mc_sim_params": [
     {
-      "input_file": "data/mcnp/recoilTree.root",
-      "events_per_cm3_per_day": 12000,
-      "label": "AmBe"
+      "input_file": "data/mcnp/ambe.root",
+      "events_per_cm3_per_day": 8.84e7,
+      "label": "AmBe",
+      "position_sampling": "uniform"
     }
   ],
 
   "trim_params": [
     {
+      "pdg_code": 1000030070,
+      "input_file": "data/trim/7Li.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
       "pdg_code": 1000030060,
-      "input_file": "data/trim/6Li.root",
-      "cc_per_vacancy": 0.1
+      "input_file": "data/trim/6Li.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdg_code": 1000090190,
+      "input_file": "data/trim/19F.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdg_code": 1000020040,
+      "input_file": "data/trim/4He.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdg_code": 1000010030,
+      "input_file": "data/trim/3H.h5",
+      "cc_per_vacancy": 1.0
     }
   ],
 
   "mesoSPIM_params": {
     "image_size_pixels": [4096, 2304],
     "pixel_size_um": 1.0,
-    "num_slices_z": 100,
+    "num_slices_z": 200,
     "slice_depth_um": 5.0,
 
-    "psf_xy_um": 2.0,
-    "psf_z_um": 6.0,
+    "psf_sigma_xy_um": 2.0,
+    "psf_sigma_z_um": 6.0,
 
     "noise_params": {
       "exposure_time_s": 0.8,
@@ -38,7 +59,7 @@
     }
   },
 
-  "plottingParams": {
-    "color_mode": "fixed_colormap"
+  "plotting_params": {
+    "plotting_mode": "fixed_colormap"
   }
 }

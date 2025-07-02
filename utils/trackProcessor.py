@@ -2,10 +2,11 @@ from numba import njit
 import numpy as np
 import multiprocessing
 import tqdm
+import uproot as up
 
 class TrackObj:
-  def __init__(self,pdg_code,origin_x_nm,origin_y_nm,origin_z_nm,recoil_energy_MeV,u,v,w,
-              track_xs_nm,track_ys_nm,track_zs_nm,track_nVacancies,trim_energy_MeV):
+  def __init__(self,*,pdg_code,origin_x_nm,origin_y_nm,origin_z_nm,recoil_energy_MeV,u,v,w,
+              track_xs_nm,track_ys_nm,track_zs_nm,track_nVacancies):
     self.pdg_code = pdg_code
     self.origin_x_nm = origin_x_nm
     self.origin_y_nm = origin_y_nm
@@ -18,7 +19,6 @@ class TrackObj:
     self.track_ys_nm = track_ys_nm
     self.track_zs_nm = track_zs_nm
     self.track_nVacancies = track_nVacancies
-    self.trim_energy_MeV = trim_energy_MeV
 
   def offset_inplace(self):
       self.track_xs_nm = self.track_xs_nm + self.origin_x_nm
@@ -26,9 +26,9 @@ class TrackObj:
       self.track_zs_nm = self.track_zs_nm + self.origin_z_nm
 
   def clip_to_image(self, xmin_nm, xmax_nm, ymin_nm, ymax_nm, zmin_nm, zmax_nm):
-      mask = ((self.track_xs_nm >= xmin_nm) & (self.track_xs_nm <= xmax_nm) &
-              (self.track_ys_nm >= ymin_nm) & (self.track_ys_nm <= ymax_nm) &
-              (self.track_zs_nm >= zmin_nm) & (self.track_zs_nm <= zmax_nm))
+      mask = ((self.track_xs_nm >= xmin_nm) & (self.track_xs_nm < xmax_nm) &
+              (self.track_ys_nm >= ymin_nm) & (self.track_ys_nm < ymax_nm) &
+              (self.track_zs_nm >= zmin_nm) & (self.track_zs_nm < zmax_nm))
       if np.count_nonzero(mask) == 0:
           return False  # No points left, skip this track
       self.track_xs_nm = self.track_xs_nm[mask]
@@ -41,31 +41,52 @@ class TrackObj:
 ##TRIM SAMPLER##
 ################
 #Samples TRIM simulation file to pull up tracks within energy_width_MeV of the MC particles energy
-def sample_trim_track(trim_sim, energy, energy_width_MeV=0.002):
-  E_low = energy - energy_width_MeV
-  E_high = energy + energy_width_MeV
-
+def get_trim_indices(trim_sim,mc_energies_MeV,energy_width_MeV=0.002):
+  sampledIndices = []
   if trim_sim.isSorted:
-    #Get bounds encapsulating energy +- energy_width_MeV
-    i_start = np.searchsorted(trim_sim.energies_MeV, E_low, side="left")
-    i_end   = np.searchsorted(trim_sim.energies_MeV, E_high, side="right")
- 
-    # No matching TRIM event
-    if i_start >= i_end:
-      print(f"No trim energy found for TRIM file for {trim_sim.pdg_code} at {energy} MeV")
-      return None
+    # Vectorized window boundaries for efficiency
+    E_lows = mc_energies_MeV - energy_width_MeV
+    E_highs = mc_energies_MeV + energy_width_MeV
 
-    #Get a random entry within bounds
-    i = np.random.randint(i_start, i_end)
+    # Get bounds encapsulating energy +- energy_width_MeV for all events
+    i_starts = np.searchsorted(trim_sim.energies_MeV, E_lows, side="left")
+    i_ends   = np.searchsorted(trim_sim.energies_MeV, E_highs, side="right")
+
+    # Loop through energies window ranges
+    for idx,mc_energy_MeV in enumerate(mc_energies_MeV):
+      # No matching TRIM event
+      if i_starts[idx] >= i_ends[idx]:
+        print(f"No trim energy found for TRIM file for {trim_sim.pdg_code} at {mc_energy_MeV} MeV")
+        sampledIndices.append(None)
+        continue
+
+      # Get a random entry within bounds
+      i = np.random.randint(i_starts[idx], i_ends[idx])
+      sampledIndices.append(i)
   else:
-    indices = np.where((trim_sim.energies_MeV >= E_low) & (trim_sim.energies_MeV <= E_high))[0]
-    if indices.size == 0:
-      print(f"No trim energy found for TRIM file for {trim_sim.pdg_code} at {energy} MeV")
-      return None
-    i = np.random.choice(indices)
-      
-  return trim_sim.xs_nm[i], trim_sim.ys_nm[i], trim_sim.zs_nm[i], trim_sim.nVacancies[i], trim_sim.energies_MeV[i]
+    # Loop through MC energies:
+    for energy in mc_energies_MeV:
+      # Get indices within energy +- energy_width_MeV
+      indices = np.where((trim_sim.energies_MeV >= energy - energy_width_MeV) &
+                         (trim_sim.energies_MeV <= energy + energy_width_MeV))[0]
+      # No matching TRIM event
+      if indices.size == 0:
+        print(f"No trim energy found for TRIM file for {trim_sim.pdg_code} at {energy} MeV")
+        sampledIndices.append(None)
+        continue
+      # Get a random entry within bounds
+      i = np.random.choice(indices)
+      sampledIndices.append(i)
+  return sampledIndices
 
+def get_trim_tracks(trim_sim, indices):
+    return {
+      "xs_nm":      [trim_sim.xs_nm_dset[i] for i in indices],
+      "ys_nm":      [trim_sim.ys_nm_dset[i] for i in indices],
+      "zs_nm":      [trim_sim.zs_nm_dset[i] for i in indices],
+      "nVacancies": [trim_sim.nVacs_dset[i] for i in indices],
+      "energies":   [trim_sim.energies_MeV[i] for i in indices],
+    }
 #################
 ##TRACK ROTATOR##
 #################
@@ -91,26 +112,28 @@ def getRotatedCoords(items):
         return xs, ys, zs
 
     # Rotation axis (1,0,0) x (u,v,w)
-    kx, ky, kz = 0., ws, -vs
+    kx = 0.
+    ky = float(ws)
+    kz = float(-vs)
     k_norm = np.sqrt(ky*ky + kz*kz)
     ky /= k_norm
     kz /= k_norm
 
     for i in range(n):
-        vx, vy, vz = xs[i], ys[i], zs[i]
+      vx, vy, vz = xs[i], ys[i], zs[i]
 
-        # v dot k
-        dot = vy * ky + vz * kz
+      # v dot k
+      dot = vy * ky + vz * kz
 
-        # k cross v
-        cross_x = 0
-        cross_y = vz * kx - vx * kz  # = -vx * kz
-        cross_z = vx * ky - vy * kx  # = vx * ky
+      # k cross v
+      cross_x = 0
+      cross_y = vz * kx - vx * kz  # = -vx * kz
+      cross_z = vx * ky - vy * kx  # = vx * ky
 
-        # Rodrigues
-        xs_out[i] = vx * cosTheta + cross_x * sinTheta + kx * dot * (1 - cosTheta)
-        ys_out[i] = vy * cosTheta + cross_y * sinTheta + ky * dot * (1 - cosTheta)
-        zs_out[i] = vz * cosTheta + cross_z * sinTheta + kz * dot * (1 - cosTheta)
+      # Rodrigues
+      xs_out[i] = vx * cosTheta + cross_x * sinTheta + kx * dot * (1 - cosTheta)
+      ys_out[i] = vy * cosTheta + cross_y * sinTheta + ky * dot * (1 - cosTheta)
+      zs_out[i] = vz * cosTheta + cross_z * sinTheta + kz * dot * (1 - cosTheta)
 
     return xs_out, ys_out, zs_out
 
@@ -134,25 +157,51 @@ def trackProcessor(config):
   #Loop through MC files:
   for sim in config.MC_sims:
     events_to_gen = int(round(sim.events_per_cm3_per_day * config.run_time_days * crystal_volume_cm3))
+    print(f"Generating {events_to_gen} events for sim {sim.label}")
 
     #Sample events_to_gen entries from MC sim. Get energies, pdgs, us, vs, ws
-    sampled_indices = np.random.randint(0,sim.pdg_codes.size,events_to_gen)
+    unique_historyNums = np.unique(sim.historyNum)
+    sampled_historyNums = np.random.choice(unique_historyNums,events_to_gen)
+     
+    sampled_energies_MeV = []
+    sampled_pdg_codes = []
+    sampled_origins_x_nm = []
+    sampled_origins_y_nm = []
+    sampled_origins_z_nm = []
+    sampled_us = []
+    sampled_vs = []
+    sampled_ws = []
+    for historyNum in sampled_historyNums:
+      sampled_indices = np.where(sim.historyNum == historyNum)[0]
 
-    sampled_energies_MeV = sim.energies_MeV[sampled_indices]
-    sampled_pdg_codes = sim.pdg_codes[sampled_indices]
-    sampled_us = sim.us[sampled_indices]
-    sampled_vs = sim.vs[sampled_indices]
-    sampled_ws = sim.ws[sampled_indices]
+      #history positions - TODO: option to use actual
+      x_nm = np.random.uniform(-config.crystal_dims_cm[0]/2., config.crystal_dims_cm[0]/2.)*1e7
+      y_nm = np.random.uniform(-config.crystal_dims_cm[1]/2., config.crystal_dims_cm[1]/2.)*1e7
+      z_nm = np.random.uniform(-config.crystal_dims_cm[2]/2., config.crystal_dims_cm[2]/2.)*1e7
 
-    #Generate origins
-    sampled_origins_x_nm = np.random.uniform(-config.crystal_dims_cm[0]/2., config.crystal_dims_cm[0]/2., events_to_gen)*1000
-    sampled_origins_y_nm = np.random.uniform(-config.crystal_dims_cm[1]/2., config.crystal_dims_cm[1]/2., events_to_gen)*1000
-    sampled_origins_z_nm = np.random.uniform(-config.crystal_dims_cm[2]/2., config.crystal_dims_cm[2]/2., events_to_gen)*1000
+      for idx in sampled_indices:
+        sampled_energies_MeV.append(sim.energies_MeV[idx])
+        sampled_pdg_codes.append(sim.pdg_codes[idx])
+        sampled_us.append(sim.us[idx])
+        sampled_vs.append(sim.vs[idx])
+        sampled_ws.append(sim.ws[idx])
+        sampled_origins_x_nm.append(x_nm)
+        sampled_origins_y_nm.append(y_nm)
+        sampled_origins_z_nm.append(z_nm)
+
+    sampled_energies_MeV = np.array(sampled_energies_MeV)
+    sampled_pdg_codes    = np.array(sampled_pdg_codes)
+    sampled_us           = np.array(sampled_us)
+    sampled_vs           = np.array(sampled_vs)
+    sampled_ws           = np.array(sampled_ws)
+    sampled_origins_x_nm = np.array(sampled_origins_x_nm)
+    sampled_origins_y_nm = np.array(sampled_origins_y_nm)
+    sampled_origins_z_nm = np.array(sampled_origins_z_nm)
 
     #Load trim tracks into lists
-    unique_pdg_codes = np.unique(sampled_pdg_codes)
+    unique_pdg_codes = list(np.unique(sampled_pdg_codes))
     for pdg_code in unique_pdg_codes:
-       if pdg_code in config.Trim_pdg_codes:
+      if pdg_code in config.Trim_pdg_codes:
         mask = (sampled_pdg_codes==pdg_code)
         particle_energies_MeV = sampled_energies_MeV[mask]
         particle_us = sampled_us[mask]
@@ -161,38 +210,64 @@ def trackProcessor(config):
         particle_origins_x_nm = sampled_origins_x_nm[mask]
         particle_origins_y_nm = sampled_origins_y_nm[mask]
         particle_origins_z_nm = sampled_origins_z_nm[mask]
+        print(f"Loading {len(particle_energies_MeV)} events for {pdg_code}")
 
         trim_sim = config.Trim_sims[config.Trim_pdg_codes.index(pdg_code)]
 
-        for i,energy in enumerate(particle_energies_MeV):
-          result = sample_trim_track(trim_sim, energy)
-          if result is None:
-            continue
+        #Returns a list of lists, where each list are the valid trim indices
+        #within width of particle_energies_MeV
+        trim_indices = get_trim_indices(trim_sim,particle_energies_MeV)
+        good_sampling_mask = np.array([idx is not None for idx in trim_indices])
+        particle_energies_MeV = particle_energies_MeV[good_sampling_mask]
+        particle_us = particle_us[good_sampling_mask]
+        particle_vs = particle_vs[good_sampling_mask]
+        particle_ws = particle_ws[good_sampling_mask]
+        particle_origins_x_nm = particle_origins_x_nm[good_sampling_mask]
+        particle_origins_y_nm = particle_origins_y_nm[good_sampling_mask]
+        particle_origins_z_nm = particle_origins_z_nm[good_sampling_mask]
+        trim_indices = np.array(trim_indices)[good_sampling_mask]
 
-          track_xs, track_ys, track_zs, nVacancies, track_energy = result
+        trim_tracks = get_trim_tracks(trim_sim,trim_indices)
+
+        for i in tqdm.tqdm(range(len(trim_tracks["xs_nm"]))):
+          track_xs = trim_tracks["xs_nm"][i]
+          track_ys = trim_tracks["ys_nm"][i]
+          track_zs = trim_tracks["zs_nm"][i]
+          nVacancies = trim_tracks["nVacancies"][i]
+          track_energy = trim_tracks["energies"][i]
 
           #Ensure vectors normalized
           u = particle_us[i]
           v = particle_vs[i]
           w = particle_ws[i]
+
           norm = np.sqrt(u**2 + v**2 + w**2)
           if norm == 0:
             norm = 1
+
+
           u = u/norm
           v = v/norm
           w = w/norm
 
-          tracks.append(TrackObj(pdg_code,
-                                 particle_origins_x_nm[i],particle_origins_y_nm[i],particle_origins_z_nm[i],
-                                 u,v,w,track_xs,track_ys,track_zs,nVacancies,track_energy))
-    else:
-      print(f"No TRIM file for pdg_code {pdg_code} supplied")
-
+          tracks.append(TrackObj(pdg_code=pdg_code,
+            origin_x_nm=particle_origins_x_nm[i],origin_y_nm=particle_origins_y_nm[i],origin_z_nm=particle_origins_z_nm[i],
+            recoil_energy_MeV=track_energy,
+            u=u,v=v,w=w,
+            track_xs_nm=track_xs,track_ys_nm=track_ys,track_zs_nm=track_zs,
+            track_nVacancies=nVacancies))
+      else:
+        print(f"No TRIM file for pdg_code {pdg_code} supplied")
 
   #Rotate TRIM tracks
+  for i, t in enumerate(tracks):
+    lx, ly, lz = len(t.track_xs_nm), len(t.track_ys_nm), len(t.track_zs_nm)
+    if lx != ly or ly != lz:
+        print(f"Track {i} length mismatch: xs={lx}, ys={ly}, zs={lz}")
+
   p = multiprocessing.Pool(config.nThreads)
-  items = [(t.u, t.v, t.w, t.xs_nm, t.ys_nm, t.zs_nm) for t in tracks]
-  results=list(tqdm.tqdm(p.imap_unordered(getRotatedCoords,items,chunksize=50),total=len(items),disable=False))
+  items = [(t.u, t.v, t.w, t.track_xs_nm, t.track_ys_nm, t.track_zs_nm) for t in tracks]
+  results=list(tqdm.tqdm(p.imap(getRotatedCoords,items,chunksize=50),total=len(items),disable=False))
   p.close()
   p.join()
   for track, (xs, ys, zs) in zip(tracks, results):
@@ -200,7 +275,7 @@ def trackProcessor(config):
     track.track_ys_nm = ys
     track.track_zs_nm = zs
   print("Rotated TRIM tracks to match directions")
-    
+
   for t in tracks:
       t.offset_inplace()
   print("Applied track offsets.")
