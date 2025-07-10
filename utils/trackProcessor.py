@@ -142,12 +142,12 @@ def getRotatedCoords(items):
 ###########
 def trackProcessor(config):
   #Calculate volume we're imaging TODO: This isn't that generic if we're talking TEM images, for example. May want to change var name
-  xmin_um = -config.image_size_pixels[0]*config.pixel_size_um/2.
-  xmax_um = config.image_size_pixels[0]*config.pixel_size_um/2.
-  ymin_um = -config.image_size_pixels[1]*config.pixel_size_um/2.
-  ymax_um = config.image_size_pixels[1]*config.pixel_size_um/2.
-  zmin_um = -config.num_slices_z/2.*config.slice_depth_um
-  zmax_um = config.num_slices_z/2.*config.slice_depth_um
+  xmin_um = -config.crystal_dims_cm[0]*1e4 / 2.
+  xmax_um = config.crystal_dims_cm[0]*1e4 / 2.
+  ymin_um = -config.crystal_dims_cm[1]*1e4 / 2.
+  ymax_um = config.crystal_dims_cm[1]*1e4 / 2.
+  zmin_um = -config.crystal_dims_cm[2]*1e4 / 2.
+  zmax_um = config.crystal_dims_cm[2]*1e4 / 2.
 
   crystal_volume_cm3 = config.crystal_dims_cm[0]*config.crystal_dims_cm[1]*config.crystal_dims_cm[2]
   

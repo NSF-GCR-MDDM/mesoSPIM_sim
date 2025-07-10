@@ -1,8 +1,9 @@
 {
   "output_name": "output/sim_meso_image.h5",
-  "run_time_days": 0.01,
+  "run_time_days": 0.1,
   "nThreads": 15,
   "crystal_dims_cm": [0.4096,0.2304,0.1],
+  "crystal_density": 2.365,
 
   "mc_sim_params": [
     {
@@ -42,21 +43,16 @@
   ],
 
   "mesoSPIM_params": {
-    "image_size_pixels": [4096, 2304],
-    "pixel_size_um": 1.0,
-    "num_slices_z": 200,
+    "camera": "IRIS-15",
+    "lens": "10x",
+    "excitation_wavelength_nm": 445,
+    "emission_wavelength_nm": 600,
     "slice_depth_um": 5.0,
-
-    "psf_sigma_xy_um": 2.0,
-    "psf_sigma_z_um": 6.0,
-
-    "noise_params": {
-      "exposure_time_s": 0.8,
-      "readout_noise_rms": 0.3,
-      "dark_current_rate": 0.006,
-      "enable_dark_current": true,
-      "enable_readout_noise": true
-    }
+    "num_slices_z": 200,
+    "exposure_time_sec": 5.0,
+    "enable_psf_blur": true,
+    "enable_dark_current": true,
+    "enable_readout_noise": true
   },
 
   "plotting_params": {

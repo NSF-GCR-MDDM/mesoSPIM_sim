@@ -38,9 +38,10 @@ class MCSim:
 
 class Config:
   def __init__(self,*,output_name,crystal_dims_cm,run_time_days,optional_top_keys,
-               MCSims_block,trim_block,mesoSPIM_block,plotting_block):
+               MCSims_block,trim_block,mesoSPIM_block,plotting_block,crystal_density):
     self.output_name = output_name
     self.crystal_dims_cm = crystal_dims_cm
+    self.crystal_density = crystal_density
     self.run_time_days = run_time_days
     self.trimTreeName = trimTreeName
     self.mcTreeName = mcTreeName
@@ -71,19 +72,38 @@ class Config:
         print(f"Error! Can only list one TRIM sim per PDG code! {TrimObj.pdg_code} appears twice!")
         sys.exit()
     
-    self.image_size_pixels = mesoSPIM_block["image_size_pixels"]
-    self.pixel_size_um = mesoSPIM_block["pixel_size_um"]
-    self.num_slices_z = mesoSPIM_block["num_slices_z"]
+    #Camera settings
+    self.exposure_time_sec = mesoSPIM_block["exposure_time_sec"]
+    self.enable_dark_current = mesoSPIM_block["enable_dark_current"]
+    self.enable_readout_noise = mesoSPIM_block["enable_readout_noise"]
+    self.enable_psf_blur = mesoSPIM_block["enable_psf_blur"]
     self.slice_depth_um = mesoSPIM_block["slice_depth_um"]
-    self.psf_sigma_xy_um = mesoSPIM_block["psf_sigma_xy_um"]
-    self.psf_sigma_z_um = mesoSPIM_block["psf_sigma_z_um"]
-    self.exposure_time_s = mesoSPIM_block["noise_params"]["exposure_time_s"]
-    self.readout_noise_rms = mesoSPIM_block["noise_params"]["readout_noise_rms"]
-    self.dark_current_rate = mesoSPIM_block["noise_params"]["dark_current_rate"]
-    self.enable_dark_current = mesoSPIM_block["noise_params"]["enable_dark_current"]
-    self.enable_readout_noise = mesoSPIM_block["noise_params"]["enable_readout_noise"]
+    self.num_slices_z = mesoSPIM_block["num_slices_z"]
+    self.emission_wavelength_nm = mesoSPIM_block["emission_wavelength_nm"]
+    self.excitation_wavelength_nm = mesoSPIM_block["excitation_wavelength_nm"]
+    self.NA_ill = 0.36 #Nikon
+    if mesoSPIM_block["camera"]=="IRIS-15":
+      self.image_size_pixels = (5056, 2960)
+      self.pixel_size_um = 4.25
+      self.dark_current = 0.5 #e- / pixel / sec
+      self.readout_noise = 1.5
+    else:
+      self.image_size_pixels = (4096, 2304)
+      self.pixel_size_um = 4.6
+      self.dark_current = 0.006 #e- / pixel / sec
+      self.readout_noise = 0.3
+      
+    self.n_det = 1.0
+    if mesoSPIM_block["lens"]=="10x":
+      self.magnification = 10.
+      self.NA_det = 0.28
+    else:
+      self.magnification = 5.
+      self.NA_det = 0.14
 
     self.plotting_mode = plotting_block["plotting_mode"]
+
+
 
 #TODO: Additional error/validation checking of passed in arguments
 def loadConfig(filename):
@@ -95,7 +115,8 @@ def loadConfig(filename):
     sys.exit()
 
   # Validate top-level keys
-  required_top_keys = ["output_name","crystal_dims_cm","run_time_days","mc_sim_params", "trim_params", "mesoSPIM_params", "plotting_params"]
+  required_top_keys = ["output_name","crystal_dims_cm","crystal_density","run_time_days","mc_sim_params",
+                       "trim_params", "mesoSPIM_params", "plotting_params"]
   for key in required_top_keys:
     if key not in data:
       print(f"Error! Config missing required key: '{key}'")
@@ -110,6 +131,8 @@ def loadConfig(filename):
   if not len(crystal_dims_cm)==3:
     print("Error! Must pass in three dimensions for crystal size.")
     sys.exit() #TODO catch negative vals? TODO: Check crystal size > imaged size
+
+  crystal_density = data["crystal_density"]
 
   runTimeDays = data["run_time_days"]
   if float(runTimeDays)<=0:
@@ -161,16 +184,17 @@ def loadConfig(filename):
       
   #Validate mesoSPIM parameters 
   mesoSPIM_block = data["mesoSPIM_params"]
-  required_keys = ["image_size_pixels","pixel_size_um","num_slices_z","slice_depth_um","psf_sigma_xy_um","psf_sigma_z_um","noise_params"]
+  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z","enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec"]
   for key in required_keys:
     if key not in mesoSPIM_block:
       print(f"Error! Config missing required key: '{key}'")
       sys.exit(1)
-  required_noise_keys = ["exposure_time_s","readout_noise_rms","dark_current_rate","enable_dark_current","enable_readout_noise"]
-  for key in required_noise_keys:
-    if key not in mesoSPIM_block["noise_params"]:
-      print(f"Error! Config missing required key: '{key}'")
-      sys.exit(1)
+  if mesoSPIM_block["camera"] != "IRIS-15" and mesoSPIM_block["camera"] != "ORCA-Quest2":
+    print(f"Error! Valid cameras are 'IRIS-15' and 'ORCA-Quest2', you put {mesoSPIM_block['camera']}")
+    sys.exit(1)
+  if mesoSPIM_block["lens"] != "10x" and mesoSPIM_block["lens"] != "5x":
+    print(f"Error! Valid lens are '10x' and '5x', you put {mesoSPIM_block['lens']}")
+    sys.exit(1)
 
   #Validate plotting parameters
   plotting_block = data["plotting_params"]
@@ -180,6 +204,7 @@ def loadConfig(filename):
       print(f"Error! Config missing required key: '{key}'")
       sys.exit(1)
 
-  config = Config(output_name=output_name,crystal_dims_cm=crystal_dims_cm,run_time_days=runTimeDays,optional_top_keys = optional_top_keys,
+  config = Config(output_name=output_name,crystal_dims_cm=crystal_dims_cm,crystal_density=crystal_density,
+                  run_time_days=runTimeDays,optional_top_keys = optional_top_keys,
                   MCSims_block=MCSims_block,trim_block=trim_block,mesoSPIM_block=mesoSPIM_block,plotting_block=plotting_block)
   return config
