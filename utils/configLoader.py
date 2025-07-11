@@ -3,6 +3,8 @@ import sys
 import uproot as up
 import os
 import time
+import numpy as np
+import matplotlib.pyplot as plt
 
 #TODO add this as keys
 mcTreeName = "eventTree"
@@ -47,6 +49,7 @@ class Config:
     self.mcTreeName = mcTreeName
     self.nThreads = optional_top_keys["nThreads"]
     self.seed = optional_top_keys["seed"]
+    np.random.seed(self.seed)
 
     #Check all parameters provided, file names exist, tree exists within file, no duplicate labels
     self.MC_sims = []
@@ -81,17 +84,20 @@ class Config:
     self.num_slices_z = mesoSPIM_block["num_slices_z"]
     self.emission_wavelength_nm = mesoSPIM_block["emission_wavelength_nm"]
     self.excitation_wavelength_nm = mesoSPIM_block["excitation_wavelength_nm"]
+    self.intensity_scaling = int(mesoSPIM_block["intensity_scaling"])
     self.NA_ill = 0.36 #Nikon
     if mesoSPIM_block["camera"]=="IRIS-15":
       self.image_size_pixels = (5056, 2960)
       self.pixel_size_um = 4.25
       self.dark_current = 0.5 #e- / pixel / sec
       self.readout_noise = 1.5
+      self.camera_well_depth = 13000
     else:
       self.image_size_pixels = (4096, 2304)
       self.pixel_size_um = 4.6
       self.dark_current = 0.006 #e- / pixel / sec
       self.readout_noise = 0.3
+      self.camera_well_depth = 7000
       
     self.n_det = 1.0
     if mesoSPIM_block["lens"]=="10x":
@@ -101,7 +107,10 @@ class Config:
       self.magnification = 5.
       self.NA_det = 0.14
 
-    self.plotting_mode = plotting_block["plotting_mode"]
+    self.show_colormap = plotting_block["show_colormap"]
+    self.colormap_name = plotting_block["colormap_name"]
+    self.show_vectors = plotting_block["show_vectors"]
+    self.show_colormap = plotting_block["show_colormap"]
 
 
 
@@ -184,7 +193,7 @@ def loadConfig(filename):
       
   #Validate mesoSPIM parameters 
   mesoSPIM_block = data["mesoSPIM_params"]
-  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z","enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec"]
+  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z","enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","intensity_scaling"]
   for key in required_keys:
     if key not in mesoSPIM_block:
       print(f"Error! Config missing required key: '{key}'")
@@ -198,11 +207,20 @@ def loadConfig(filename):
 
   #Validate plotting parameters
   plotting_block = data["plotting_params"]
-  required_keys = ["plotting_mode"]
+  required_keys = ["show_colormap","colormap_name","show_vectors","vector_coloring"]
   for key in required_keys:
     if key not in plotting_block:
       print(f"Error! Config missing required key: '{key}'")
       sys.exit(1)
+  valid_colormaps = plt.colormaps()
+  if not plotting_block["colormap_name"] in valid_colormaps:
+    print(f"Error! {plotting_block['colormap_name']} not valid! Valid colormaps are:")
+    print(valid_colormaps)
+    sys.exit()
+
+  if not plotting_block["vector_coloring"] in ["by_pdg","by_file"]:
+    print(f"Error! Valid 'vector_coloring' options are 'by_file' or 'by_pdg'. You put {plotting_block['vector_coloring']}")
+    sys.exit(1)
 
   config = Config(output_name=output_name,crystal_dims_cm=crystal_dims_cm,crystal_density=crystal_density,
                   run_time_days=runTimeDays,optional_top_keys = optional_top_keys,

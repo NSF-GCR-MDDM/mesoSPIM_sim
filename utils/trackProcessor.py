@@ -265,9 +265,10 @@ def trackProcessor(config):
     if lx != ly or ly != lz:
         print(f"Track {i} length mismatch: xs={lx}, ys={ly}, zs={lz}")
 
+  print("Rotating trim tracks...")
   p = multiprocessing.Pool(config.nThreads)
   items = [(t.u, t.v, t.w, t.track_xs_nm, t.track_ys_nm, t.track_zs_nm) for t in tracks]
-  results=list(tqdm.tqdm(p.imap(getRotatedCoords,items,chunksize=50),total=len(items),disable=False))
+  results = list(tqdm.tqdm(p.imap(getRotatedCoords,items,chunksize=50),total=len(items),disable=False))
   p.close()
   p.join()
   for track, (xs, ys, zs) in zip(tracks, results):

@@ -3,6 +3,10 @@ import sys
 import os
 import numpy as np
 
+#TODO:
+# - 1D histograms
+# - Plotting options -- colors based on source (arrows), colors based on PDG + arrows
+
 #If using multithreading in python, explicitly set this to '1'
 os.environ["OMP_NUM_THREADS"] = '1'
 if __name__ == "__main__":
@@ -24,10 +28,11 @@ if __name__ == "__main__":
   #images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
   images = imageGenerator.makeMesoSPIMImages(trackInfo,config)
   print("Made mesosSPIM images!")
-  print(images.shape)
+
   #Plotting
+  #Get max for plotting
   for z_idx in range(0,images.shape[2]):
     print(np.count_nonzero(images[:,:,z_idx]))
-    plotter.plotImage(images[:,:,z_idx].T)
+    plotter.plotImage(images[:,:,z_idx].T,config)
 
   #Save output file   

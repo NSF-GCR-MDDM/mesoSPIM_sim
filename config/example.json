@@ -1,9 +1,10 @@
 {
   "output_name": "output/sim_meso_image.h5",
   "run_time_days": 0.1,
-  "nThreads": 15,
+  "nThreads": 4,
   "crystal_dims_cm": [0.4096,0.2304,0.1],
   "crystal_density": 2.365,
+  "seed": 1,
 
   "mc_sim_params": [
     {
@@ -47,15 +48,19 @@
     "lens": "10x",
     "excitation_wavelength_nm": 445,
     "emission_wavelength_nm": 600,
-    "slice_depth_um": 5.0,
-    "num_slices_z": 200,
+    "slice_depth_um": 4.0,
+    "num_slices_z": 25,
     "exposure_time_sec": 5.0,
     "enable_psf_blur": true,
     "enable_dark_current": true,
-    "enable_readout_noise": true
+    "enable_readout_noise": true,
+    "intensity_scaling": 1200
   },
 
   "plotting_params": {
-    "plotting_mode": "fixed_colormap"
+    "show_colormap": true,
+    "colormap_name": "viridis",
+    "show_vectors": false,
+    "vector_coloring": "by_file" 
   }
 }
