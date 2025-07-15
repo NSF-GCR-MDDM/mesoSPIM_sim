@@ -1,15 +1,14 @@
 {
   "output_name": "output/sim_meso_image.h5",
-  "run_time_days": 0.1,
+  "run_time_days": 0.01,
   "nThreads": 4,
   "crystal_dims_cm": [0.4096,0.2304,0.1],
-  "crystal_density": 2.365,
   "seed": 1,
 
   "mc_sim_params": [
     {
-      "input_file": "data/mcnp/ambe.root",
-      "events_per_cm3_per_day": 8.84e7,
+      "input_file": "data/geant4/ambe.root",
+      "events_per_cm3_per_day": 4.5053280e7,
       "label": "AmBe",
       "position_sampling": "uniform"
     }
@@ -49,17 +48,17 @@
     "excitation_wavelength_nm": 445,
     "emission_wavelength_nm": 600,
     "slice_depth_um": 4.0,
-    "num_slices_z": 25,
+    "num_slices_z": 60,
     "exposure_time_sec": 5.0,
     "enable_psf_blur": true,
-    "enable_dark_current": true,
-    "enable_readout_noise": true,
-    "intensity_scaling": 1200
+    "enable_dark_current": false,
+    "enable_readout_noise": false,
+    "detected_photons_per_CC": 1200
   },
 
   "plotting_params": {
     "show_colormap": true,
-    "colormap_name": "viridis",
+    "colormap_name": "afmhot",
     "show_vectors": false,
     "vector_coloring": "by_file" 
   }

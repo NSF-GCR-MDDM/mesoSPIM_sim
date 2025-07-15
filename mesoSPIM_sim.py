@@ -31,8 +31,11 @@ if __name__ == "__main__":
 
   #Plotting
   #Get max for plotting
-  for z_idx in range(0,images.shape[2]):
-    print(np.count_nonzero(images[:,:,z_idx]))
-    plotter.plotImage(images[:,:,z_idx].T,config)
+  #Single images
+  #for z_idx in range(0,images.shape[2]):
+  #  print(np.count_nonzero(images[:,:,z_idx]))
+  #  plotter.plotImage(images[:,:,z_idx].T,config,vmax=config.camera_well_depth)
 
-  #Save output file   
+  #Plot stacks of 5 images
+  images_to_stack=25
+  plotter.stackPlotter(images,images_to_stack,config)

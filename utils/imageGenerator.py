@@ -5,7 +5,7 @@ from tqdm import tqdm
 from numba import njit, prange
 
 @njit(parallel=True)
-def voxelize_points(xs, ys,Nx,Ny,pixel_size):
+def voxelize_points(xs,ys,Nx,Ny,pixel_size):
   image = np.zeros((Nx,Ny), dtype=np.float32)
   for i in prange(xs.shape[0]):
     ix = int(xs[i] / pixel_size)
@@ -43,7 +43,7 @@ def image_processor(theta):
   all_xs,all_ys,all_zs = theta[8],theta[9],theta[10]
   enable_psf_blur = theta[11]
   sigma_xy_nm,sigma_z_nm = theta[12],theta[13]
-  intensity_scaling = theta[14]
+  detected_photons_per_CC = theta[14]
   enable_readout_noise, readout_noise = theta[15], theta[16]
   enable_dark_current,dark_current,exposure_time_sec = theta[17],theta[18],theta[19]
   camera_well_depth = theta[20]
@@ -69,7 +69,7 @@ def image_processor(theta):
 
   #Apply PSF
   if enable_psf_blur==True:
-    smeared_xs_nm,smeared_ys_nm,smeared_zs_nm = apply_psf(xs_nm,ys_nm,zs_nm,sigma_xy_nm,sigma_z_nm,intensity_scaling)
+    smeared_xs_nm,smeared_ys_nm,smeared_zs_nm = apply_psf(xs_nm,ys_nm,zs_nm,sigma_xy_nm,sigma_z_nm,detected_photons_per_CC)
 
     #Clip to image
     mask = ((smeared_xs_nm >= image_xbounds_nm[0]) & (smeared_xs_nm < image_xbounds_nm[1]) &
@@ -88,7 +88,7 @@ def image_processor(theta):
 
   # Scale intensity after voxelizing
   if enable_psf_blur == False:
-      image *= intensity_scaling
+      image *= detected_photons_per_CC
 
   #Apply noise
   if enable_readout_noise == True:
@@ -115,11 +115,19 @@ def makeMesoSPIMImages(tracks, config):
     #"Realisation of a Digitally Scanned Laser Light Sheet Fluorescence Microscope (DSLM) with determination of System Resolution"
     #James Anthony Seyforth, King's College, 2016
     #Equations 18 and 19
-    sigma_xy_nm = 0.21 * config.emission_wavelength_nm / config.NA_det
-    t1 = math.pow(config.NA_ill/(0.21 * config.excitation_wavelength_nm),2)
-    theta_det = math.asin(config.NA_det/config.n_det)
-    t2 = math.pow(config.n_det * (1 - math.cos(theta_det)) / (0.34 * config.emission_wavelength_nm),2)
-    sigma_z_nm = 1/math.sqrt(t1 + t2)
+    if config.psf_sigma_xy_nm == 0:
+      sigma_xy_nm = 0.21 * config.emission_wavelength_nm / config.NA_det
+    else:
+      sigma_xy_nm = config.psf_sigma_xy_nm 
+
+    if config.psf_sigma_z_nm == 0:
+      t1 = math.pow(config.NA_ill/(0.21 * config.excitation_wavelength_nm),2)
+      theta_det = math.asin(config.NA_det/config.n_det)
+      t2 = math.pow(config.n_det * (1 - math.cos(theta_det)) / (0.34 * config.emission_wavelength_nm),2)
+      sigma_z_nm = 1/math.sqrt(t1 + t2)
+    else:
+      sigma_z_nm = config.psf_sigma_z_nm
+
     print("Sigma_xy is {0:.2f} nm".format(sigma_xy_nm))
     print("Sigma_z is {0:.2f} nm".format(sigma_z_nm))
   else:
@@ -152,7 +160,7 @@ def makeMesoSPIMImages(tracks, config):
             all_xs,all_ys,all_zs,
             config.enable_psf_blur,
             sigma_xy_nm,sigma_z_nm,
-            config.intensity_scaling,
+            config.detected_photons_per_CC,
             config.enable_readout_noise, config.readout_noise,
             config.enable_dark_current,config.dark_current,config.exposure_time_sec,
             config.camera_well_depth) for i in range(Nz)]

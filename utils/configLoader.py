@@ -7,7 +7,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 #TODO add this as keys
-mcTreeName = "eventTree"
+mcTreeName = "recoilTree"
 trimTreeName = "trimTree"
 
 class TrimSim:
@@ -40,10 +40,9 @@ class MCSim:
 
 class Config:
   def __init__(self,*,output_name,crystal_dims_cm,run_time_days,optional_top_keys,
-               MCSims_block,trim_block,mesoSPIM_block,plotting_block,crystal_density):
+               MCSims_block,trim_block,mesoSPIM_block,plotting_block):
     self.output_name = output_name
     self.crystal_dims_cm = crystal_dims_cm
-    self.crystal_density = crystal_density
     self.run_time_days = run_time_days
     self.trimTreeName = trimTreeName
     self.mcTreeName = mcTreeName
@@ -84,7 +83,7 @@ class Config:
     self.num_slices_z = mesoSPIM_block["num_slices_z"]
     self.emission_wavelength_nm = mesoSPIM_block["emission_wavelength_nm"]
     self.excitation_wavelength_nm = mesoSPIM_block["excitation_wavelength_nm"]
-    self.intensity_scaling = int(mesoSPIM_block["intensity_scaling"])
+    self.detected_photons_per_CC = int(mesoSPIM_block["detected_photons_per_CC"])
     self.NA_ill = 0.36 #Nikon
     if mesoSPIM_block["camera"]=="IRIS-15":
       self.image_size_pixels = (5056, 2960)
@@ -98,7 +97,18 @@ class Config:
       self.dark_current = 0.006 #e- / pixel / sec
       self.readout_noise = 0.3
       self.camera_well_depth = 7000
-      
+    if "image_size_pixels" in mesoSPIM_block:
+      self.image_size_pixels = (mesoSPIM_block["image_size_pixels"][0],mesoSPIM_block["image_size_pixels"][1])
+    if "psf_sigma_xy_nm" in mesoSPIM_block:
+      self.psf_sigma_xy_nm = mesoSPIM_block["psf_sigma_xy_nm"]
+    else:
+      self.psf_sigma_xy_nm = 0
+    if "psf_sigma_z_nm" in mesoSPIM_block:
+      self.psf_sigma_z_nm = mesoSPIM_block["psf_sigma_z_nm"]
+    else:
+      self.psf_sigma_z_nm = 0
+
+
     self.n_det = 1.0
     if mesoSPIM_block["lens"]=="10x":
       self.magnification = 10.
@@ -124,7 +134,7 @@ def loadConfig(filename):
     sys.exit()
 
   # Validate top-level keys
-  required_top_keys = ["output_name","crystal_dims_cm","crystal_density","run_time_days","mc_sim_params",
+  required_top_keys = ["output_name","crystal_dims_cm","run_time_days","mc_sim_params",
                        "trim_params", "mesoSPIM_params", "plotting_params"]
   for key in required_top_keys:
     if key not in data:
@@ -141,7 +151,6 @@ def loadConfig(filename):
     print("Error! Must pass in three dimensions for crystal size.")
     sys.exit() #TODO catch negative vals? TODO: Check crystal size > imaged size
 
-  crystal_density = data["crystal_density"]
 
   runTimeDays = data["run_time_days"]
   if float(runTimeDays)<=0:
@@ -193,13 +202,13 @@ def loadConfig(filename):
       
   #Validate mesoSPIM parameters 
   mesoSPIM_block = data["mesoSPIM_params"]
-  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z","enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","intensity_scaling"]
+  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z","enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","detected_photons_per_CC"]
   for key in required_keys:
     if key not in mesoSPIM_block:
       print(f"Error! Config missing required key: '{key}'")
       sys.exit(1)
-  if mesoSPIM_block["camera"] != "IRIS-15" and mesoSPIM_block["camera"] != "ORCA-Quest2":
-    print(f"Error! Valid cameras are 'IRIS-15' and 'ORCA-Quest2', you put {mesoSPIM_block['camera']}")
+  if mesoSPIM_block["camera"] != "IRIS-15" and mesoSPIM_block["camera"] != "Orca-Quest2":
+    print(f"Error! Valid cameras are 'IRIS-15' and 'Orca-Quest2', you put {mesoSPIM_block['camera']}")
     sys.exit(1)
   if mesoSPIM_block["lens"] != "10x" and mesoSPIM_block["lens"] != "5x":
     print(f"Error! Valid lens are '10x' and '5x', you put {mesoSPIM_block['lens']}")
@@ -222,7 +231,7 @@ def loadConfig(filename):
     print(f"Error! Valid 'vector_coloring' options are 'by_file' or 'by_pdg'. You put {plotting_block['vector_coloring']}")
     sys.exit(1)
 
-  config = Config(output_name=output_name,crystal_dims_cm=crystal_dims_cm,crystal_density=crystal_density,
+  config = Config(output_name=output_name,crystal_dims_cm=crystal_dims_cm,
                   run_time_days=runTimeDays,optional_top_keys = optional_top_keys,
                   MCSims_block=MCSims_block,trim_block=trim_block,mesoSPIM_block=mesoSPIM_block,plotting_block=plotting_block)
   return config

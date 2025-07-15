@@ -53,10 +53,10 @@ def get_trim_indices(trim_sim,mc_energies_MeV,energy_width_MeV=0.002):
     i_ends   = np.searchsorted(trim_sim.energies_MeV, E_highs, side="right")
 
     # Loop through energies window ranges
-    for idx,mc_energy_MeV in enumerate(mc_energies_MeV):
+    for idx,energy in enumerate(mc_energies_MeV):
       # No matching TRIM event
       if i_starts[idx] >= i_ends[idx]:
-        print(f"No trim energy found for TRIM file for {trim_sim.pdg_code} at {mc_energy_MeV} MeV")
+        print(f"No trim energy found for TRIM file for {trim_sim.pdg_code} at {energy} MeV")
         sampledIndices.append(None)
         continue
 
@@ -77,6 +77,7 @@ def get_trim_indices(trim_sim,mc_energies_MeV,energy_width_MeV=0.002):
       # Get a random entry within bounds
       i = np.random.choice(indices)
       sampledIndices.append(i)
+
   return sampledIndices
 
 def get_trim_tracks(trim_sim, indices):
@@ -244,7 +245,6 @@ def trackProcessor(config):
           norm = np.sqrt(u**2 + v**2 + w**2)
           if norm == 0:
             norm = 1
-
 
           u = u/norm
           v = v/norm
