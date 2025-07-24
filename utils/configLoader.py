@@ -6,72 +6,58 @@ import time
 import numpy as np
 import matplotlib.pyplot as plt
 
-#TODO add this as keys
-mcTreeName = "recoilTree"
-trimTreeName = "trimTree"
 
-class TrimSim:
-  def __init__(self,*,input_file,pdg_code,cc_per_vacancy):
+class TrimSimInfo:
+  def __init__(self,*,input_file,pdgCode,cc_per_vacancy):
     self.input_file = input_file
-    self.trimTreeName = trimTreeName
-    self.pdg_code = pdg_code
+    self.pdgCode = pdgCode
     self.cc_per_vacancy = cc_per_vacancy
-    self.energies_MeV = []
-    self.xs_nm = []
-    self.ys_nm = []
-    self.zs_nm = []
-    self.nVacancies = []
-    self.isSorted = False
 
-class MCSim:
+class MCSimInfo:
   def __init__(self,*,input_file,events_per_cm3_per_day,position_sampling,label):
     self.input_file = input_file
     self.events_per_cm3_per_day = events_per_cm3_per_day
     self.position_sampling = position_sampling
     self.label = label
-    self.energies_MeV = []
-    self.pdg_codes = []
-    self.xs_nm = []
-    self.ys_nm = []
-    self.zs_nm = []
-    self.us = []
-    self.vs = []
-    self.ws = []
+    self.mcTreeName = "recoilTree" #TODO add this as key
+    with up.open(input_file) as f:
+      if self.mcTreeName not in f:
+        print(f"{self.mcTreeName} not found in {input_file}")
+        sys.exit()
 
 class Config:
-  def __init__(self,*,output_name,crystal_dims_cm,run_time_days,optional_top_keys,
+  def __init__(self,*,output_prefix,crystal_dims_cm,run_time_days,optional_top_keys,
                MCSims_block,trim_block,mesoSPIM_block,plotting_block):
-    self.output_name = output_name
+    self.output_prefix = output_prefix
     self.crystal_dims_cm = crystal_dims_cm
     self.run_time_days = run_time_days
-    self.trimTreeName = trimTreeName
-    self.mcTreeName = mcTreeName
     self.nThreads = optional_top_keys["nThreads"]
     self.seed = optional_top_keys["seed"]
+    self.loadIntoMemory = optional_top_keys["loadIntoMemory"]
     np.random.seed(self.seed)
 
     #Check all parameters provided, file names exist, tree exists within file, no duplicate labels
-    self.MC_sims = []
-    self.MC_sim_labels = []
+    self.MCSimInfos = []
+    MCSimLabels = []
     for sim in MCSims_block:
-      MCSimObj = MCSim(input_file = sim["input_file"],events_per_cm3_per_day=sim["events_per_cm3_per_day"],
+      info = MCSimInfo(input_file = sim["input_file"],events_per_cm3_per_day=sim["events_per_cm3_per_day"],
                        label=sim["label"],position_sampling=sim["position_sampling"])
-      if not MCSimObj.label in self.MC_sim_labels:
-        self.MC_sim_labels.append(MCSimObj.label)
-        self.MC_sims.append(MCSimObj)
+      if not info.label in MCSimLabels:
+        MCSimLabels.append(info.label)
+        self.MCSimInfos.append(info)
       else:
-        print(f"Error! MC sims CANNOT have duplicate labels! {MCSimObj.label} appears twice!")
+        print(f"Error! MC sims CANNOT have duplicate labels! {info.label} appears twice!")
         sys.exit()
 
-    self.Trim_sims = []
-    self.Trim_pdg_codes = []
+    self.TrimSimInfos = []
+    self.TrimPDGCodes = []
     for sim in trim_block:
-      TrimObj = TrimSim(input_file=sim["input_file"],pdg_code=sim["pdg_code"],cc_per_vacancy=sim["cc_per_vacancy"])
-      if not TrimObj.pdg_code in self.Trim_pdg_codes:
-        self.Trim_pdg_codes.append(TrimObj.pdg_code)
-        self.Trim_sims.append(TrimObj)
+      info = TrimSimInfo(input_file=sim["input_file"],pdgCode=sim["pdgCode"],cc_per_vacancy=sim["cc_per_vacancy"])
+      if not info.pdgCode in self.TrimPDGCodes:
+        self.TrimPDGCodes.append(info.pdgCode)
+        self.TrimSimInfos.append(info)
       else:
-        print(f"Error! Can only list one TRIM sim per PDG code! {TrimObj.pdg_code} appears twice!")
+        print(f"Error! Can only list one TRIM sim per PDG code! {info.pdgCode} appears twice!")
         sys.exit()
     
     #Camera settings
@@ -108,7 +94,6 @@ class Config:
     else:
       self.psf_sigma_z_nm = 0
 
-
     self.n_det = 1.0
     if mesoSPIM_block["lens"]=="10x":
       self.magnification = 10.
@@ -119,8 +104,7 @@ class Config:
 
     self.show_colormap = plotting_block["show_colormap"]
     self.colormap_name = plotting_block["colormap_name"]
-    self.show_vectors = plotting_block["show_vectors"]
-    self.show_colormap = plotting_block["show_colormap"]
+    self.plot_vectors = plotting_block["plot_vectors"]
 
 
 
@@ -134,16 +118,16 @@ def loadConfig(filename):
     sys.exit()
 
   # Validate top-level keys
-  required_top_keys = ["output_name","crystal_dims_cm","run_time_days","mc_sim_params",
+  required_top_keys = ["output_prefix","crystal_dims_cm","run_time_days","mc_sim_params",
                        "trim_params", "mesoSPIM_params", "plotting_params"]
   for key in required_top_keys:
     if key not in data:
       print(f"Error! Config missing required key: '{key}'")
       sys.exit(1)
 
-  output_name = data["output_name"]
-  if output_name=="":
-    print(f"Error! output_name is {output_name}, cannot be blank!")
+  output_prefix = data["output_prefix"]
+  if output_prefix=="":
+    print(f"Error! output_prefix is {output_prefix}, cannot be blank!")
     sys.exit()
 
   crystal_dims_cm = data["crystal_dims_cm"]
@@ -158,7 +142,7 @@ def loadConfig(filename):
     sys.exit()
 
   default_seed = int.from_bytes(os.urandom(4), 'little') ^ int(time.time()*1e6)
-  optional_top_keys = {"nThreads":1,"seed":default_seed}
+  optional_top_keys = {"nThreads":1,"seed":default_seed,"loadIntoMemory":False}
   for key in optional_top_keys:
     if key in data:
       optional_top_keys[key] = data[key]
@@ -180,14 +164,10 @@ def loadConfig(filename):
     if not sim["position_sampling"] in ["uniform","from_mc"]:
       print(f"Error! position_sampling options are 'uniform' or 'from_mc', current value is {sim['position_sampling']}")
       sys.exit()
-    with up.open(sim["input_file"]) as f:
-      if mcTreeName not in f:
-        print(f"{mcTreeName} not found in {sim['input_file']}")
-        sys.exit()
 
   # Validate trim sims block
   trim_block = data["trim_params"]
-  required_keys = ["pdg_code","input_file","cc_per_vacancy"]
+  required_keys = ["pdgCode","input_file","cc_per_vacancy"]
   for sim in trim_block:
     for key in required_keys:
       if key not in sim:
@@ -216,7 +196,7 @@ def loadConfig(filename):
 
   #Validate plotting parameters
   plotting_block = data["plotting_params"]
-  required_keys = ["show_colormap","colormap_name","show_vectors","vector_coloring"]
+  required_keys = ["show_colormap","colormap_name","plot_vectors"]
   for key in required_keys:
     if key not in plotting_block:
       print(f"Error! Config missing required key: '{key}'")
@@ -227,11 +207,7 @@ def loadConfig(filename):
     print(valid_colormaps)
     sys.exit()
 
-  if not plotting_block["vector_coloring"] in ["by_pdg","by_file"]:
-    print(f"Error! Valid 'vector_coloring' options are 'by_file' or 'by_pdg'. You put {plotting_block['vector_coloring']}")
-    sys.exit(1)
-
-  config = Config(output_name=output_name,crystal_dims_cm=crystal_dims_cm,
+  config = Config(output_prefix=output_prefix,crystal_dims_cm=crystal_dims_cm,
                   run_time_days=runTimeDays,optional_top_keys = optional_top_keys,
                   MCSims_block=MCSims_block,trim_block=trim_block,mesoSPIM_block=mesoSPIM_block,plotting_block=plotting_block)
   return config

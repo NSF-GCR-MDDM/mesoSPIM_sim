@@ -1,41 +1,43 @@
-from utils import configLoader, dataLoader, imageGenerator, trackProcessor, plotter
+from utils import configLoader, imageGenerator, trackProcessor, plotter
 import sys
 import os
 import numpy as np
 
-#TODO:
-# - 1D histograms
-# - Plotting options -- colors based on source (arrows), colors based on PDG + arrows
-
-#If using multithreading in python, explicitly set this to '1'
 os.environ["OMP_NUM_THREADS"] = '1'
 if __name__ == "__main__":
-  #Pass in config file via terminal
+  #Pass in config file
   configFilename = sys.argv[1]
   config = configLoader.loadConfig(configFilename)
   print("Loaded config!")
 
-  #Load trim sims, recoilTrees
-  dataLoader.loadTrimSim(config.Trim_sims)
-  recoilData = dataLoader.loadMCSim(config)
-  print("Loaded mc sim and trim files!")
-
-  #Replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
+  #Load data, replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
   trackInfo = trackProcessor.trackProcessor(config)
   print("Generated tracks!")
 
   #Voxelize, apply noise, PSF, etc.
   #images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
-  images = imageGenerator.makeMesoSPIMImages(trackInfo,config)
+  images,image_bounds_nm = imageGenerator.makeMesoSPIMImages(trackInfo,config)
   print("Made mesosSPIM images!")
+  print(images.shape,image_bounds_nm.shape)
 
   #Plotting
-  #Get max for plotting
-  #Single images
-  #for z_idx in range(0,images.shape[2]):
-  #  print(np.count_nonzero(images[:,:,z_idx]))
-  #  plotter.plotImage(images[:,:,z_idx].T,config,vmax=config.camera_well_depth)
+  for i in range(images.shape[2]):
+    image = images[:, :, i]  # slice in Z
+    plotter.plotImage(image,image_bounds_nm[i],config,trackInfo,vmax=config.camera_well_depth)
 
-  #Plot stacks of 5 images
-  images_to_stack=25
-  plotter.stackPlotter(images,images_to_stack,config)
+  #Plot combined slice
+  depth = 25
+  Nz = images.shape[2]  # total number of Z slices
+  for i in range(0, Nz, depth):
+    end = min(i + depth, Nz)
+
+    #Combine images
+    combined_image = np.sum(images[:, :, i:end], axis=2)
+
+    #Calculate bounds--for x,y these are the same, we need the min/max z though
+    min_z = np.min([image_bounds_nm[j][4] for j in range(i, end)])  # min z
+    max_z = np.max([image_bounds_nm[j][5] for j in range(i, end)])  # max z
+    bounds = [image_bounds_nm[0][0],image_bounds_nm[0][1],image_bounds_nm[0][2],image_bounds_nm[0][3],min_z,max_z]
+
+    # ---- Plot ----
+    plotter.plotImage(combined_image, bounds, config, trackInfo, vmax=config.camera_well_depth)

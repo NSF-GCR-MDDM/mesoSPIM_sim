@@ -1,0 +1,68 @@
+{
+  "output_prefix": "output/fastn_iris",
+  "run_time_days": 0.2,
+  "nThreads": 4,
+  "loadIntoMemory": false,
+  "crystal_dims_cm": [0.25,0.25,0.25],
+  "seed": 1,
+
+  "mc_sim_params": [
+    {
+      "input_file": "data/geant4/ambe.root",
+      "events_per_cm3_per_day": 4.51e7,
+      "label": "AmBe",
+      "position_sampling": "uniform"
+    }
+  ],
+
+  "trim_params": [
+    {
+      "pdgCode": 1000030070,
+      "input_file": "data/trim/7Li.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdgCode": 1000030060,
+      "input_file": "data/trim/6Li.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdgCode": 1000090190,
+      "input_file": "data/trim/19F.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdgCode": 1000020040,
+      "input_file": "data/trim/4He.h5",
+      "cc_per_vacancy": 1.0
+    },
+    {
+      "pdgCode": 1000010030,
+      "input_file": "data/trim/3H.h5",
+      "cc_per_vacancy": 1.0
+    }
+  ],
+
+  "mesoSPIM_params": {
+    "camera": "IRIS-15",
+    "lens": "10x",
+    "image_size_pixels": [941,941],
+    "excitation_wavelength_nm": 445,
+    "emission_wavelength_nm": 600,
+    "slice_depth_um": 4.0,
+    "psf_sigma_xy_nm": 1800,
+    "psf_sigma_z_nm": 3800,
+    "num_slices_z": 60,
+    "exposure_time_sec": 5.0,
+    "enable_psf_blur": true,
+    "enable_dark_current": true,
+    "enable_readout_noise": true,
+    "detected_photons_per_CC": 200
+  },
+
+  "plotting_params": {
+    "show_colormap": true,
+    "colormap_name": "afmhot",
+    "plot_vectors": "None"
+  }
+}

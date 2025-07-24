@@ -12,18 +12,23 @@ def voxelize_points(xs,ys,Nx,Ny,pixel_size):
     iy = int(ys[i] / pixel_size)
 
     image[ix, iy] += 1
-  return image
+  return image 
 
 #Takes flat arrays of image points (or candidate). Applyies gaussian smearing
-def apply_psf(xs, ys, zs, sigma_xy, sigma_z, overSampling=10):
+def apply_psf(xs, ys, zs, nVacancies, sigma_xy, sigma_z, overSampling=10):
   n = len(xs)
   if n == 0:
     return np.array([]), np.array([]), np.array([])
 
-  # Each point repeated by a factor of oversampling
-  xs_rep = np.repeat(xs, overSampling)
-  ys_rep = np.repeat(ys, overSampling)
-  zs_rep = np.repeat(zs, overSampling)
+  # First: repeat points according to nVacancies
+  xs_rep = np.repeat(xs, nVacancies.astype(np.int32))
+  ys_rep = np.repeat(ys, nVacancies.astype(np.int32))
+  zs_rep = np.repeat(zs, nVacancies.astype(np.int32))
+
+  # Second: apply oversampling to each of those
+  xs_rep = np.repeat(xs_rep, overSampling)
+  ys_rep = np.repeat(ys_rep, overSampling)
+  zs_rep = np.repeat(zs_rep, overSampling)
 
   # Add random noise directly to repeated array
   xs_smeared = xs_rep + np.random.normal(0.0, sigma_xy, size=xs_rep.shape)
@@ -32,6 +37,7 @@ def apply_psf(xs, ys, zs, sigma_xy, sigma_z, overSampling=10):
 
   return xs_smeared, ys_smeared, zs_smeared
 
+################################
 #MULTITHREADED IMAGE GENERATOR##
 ################################
 def image_processor(theta):
@@ -41,19 +47,24 @@ def image_processor(theta):
   sliceNum = theta[6]
   slice_depth_um = theta[7]
   all_xs,all_ys,all_zs = theta[8],theta[9],theta[10]
-  enable_psf_blur = theta[11]
-  sigma_xy_nm,sigma_z_nm = theta[12],theta[13]
-  detected_photons_per_CC = theta[14]
-  enable_readout_noise, readout_noise = theta[15], theta[16]
-  enable_dark_current,dark_current,exposure_time_sec = theta[17],theta[18],theta[19]
-  camera_well_depth = theta[20]
+  all_nVacancies = theta[11]
+  enable_psf_blur = theta[12]
+  sigma_xy_nm,sigma_z_nm = theta[13],theta[14]
+  detected_photons_per_CC = theta[15]
+  enable_readout_noise, readout_noise = theta[16], theta[17]
+  enable_dark_current,dark_current,exposure_time_sec = theta[18],theta[19],theta[20]
+  camera_well_depth = theta[21]
 
   #Get bounds
   # TODO we eventually might want to make non-centered slices
   image_xbounds_nm = [-Nx*effective_pixel_size_um*1000./2., Nx*effective_pixel_size_um*1000./2.]
-  image_ybounds_nm = [-Ny*effective_pixel_size_um*1000./2. - buffer_xy_nm, Ny*effective_pixel_size_um*1000./2.]
+  image_ybounds_nm = [-Ny*effective_pixel_size_um*1000./2., Ny*effective_pixel_size_um*1000./2.]
   start_z_nm = -Nz*slice_depth_um*1000./2. + sliceNum * slice_depth_um*1000
   image_zbounds_nm = [start_z_nm,start_z_nm + slice_depth_um*1000.]
+
+  images_bounds_nm = [image_xbounds_nm[0],image_xbounds_nm[1],
+                      image_ybounds_nm[0],image_ybounds_nm[1],
+                      image_zbounds_nm[0],image_zbounds_nm[1]]
 
   #Get valid indices
   mask = ((all_xs >= image_xbounds_nm[0] - buffer_xy_nm) & (all_xs < image_xbounds_nm[1] + buffer_xy_nm) &
@@ -63,13 +74,14 @@ def image_processor(theta):
   xs_nm = all_xs[mask]
   ys_nm = all_ys[mask]
   zs_nm = all_zs[mask]
+  nVacancies = all_nVacancies[mask]
     
   #TODO
   ##fudge_factors = {sim.pdg_code: sim.cc_per_vacancy for sim in config.Trim_sims}
 
   #Apply PSF
   if enable_psf_blur==True:
-    smeared_xs_nm,smeared_ys_nm,smeared_zs_nm = apply_psf(xs_nm,ys_nm,zs_nm,sigma_xy_nm,sigma_z_nm,detected_photons_per_CC)
+    smeared_xs_nm,smeared_ys_nm,smeared_zs_nm = apply_psf(xs_nm,ys_nm,zs_nm,nVacancies,sigma_xy_nm,sigma_z_nm,detected_photons_per_CC)
 
     #Clip to image
     mask = ((smeared_xs_nm >= image_xbounds_nm[0]) & (smeared_xs_nm < image_xbounds_nm[1]) &
@@ -78,6 +90,11 @@ def image_processor(theta):
     xs_nm = smeared_xs_nm[mask]
     ys_nm = smeared_ys_nm[mask]
     zs_nm = smeared_zs_nm[mask]
+  else:
+    # Replicate each point by its corresponding number of vacancies
+    xs_nm = np.repeat(xs_nm, nVacancies)
+    ys_nm = np.repeat(ys_nm, nVacancies)
+    zs_nm = np.repeat(zs_nm, nVacancies)
 
   #Subtract off offset -- only one z index the way we have this set up now
   xs_nm = xs_nm - image_xbounds_nm[0]
@@ -98,7 +115,8 @@ def image_processor(theta):
     image += np.random.poisson(lam=dark_current*exposure_time_sec, size=image.shape)
   
   image = np.clip(image, a_min=0, a_max=camera_well_depth)
-  return image
+
+  return image,images_bounds_nm
 
 #################
 ##MAIN FUNCTION##
@@ -138,6 +156,9 @@ def makeMesoSPIMImages(tracks, config):
   all_xs = np.concatenate([t.track_xs_nm for t in tracks])
   all_ys = np.concatenate([t.track_ys_nm for t in tracks])
   all_zs = np.concatenate([t.track_zs_nm for t in tracks])
+  all_nVacancies = np.concatenate([t.track_nVacancies for t in tracks])
+  all_trackIDs   = np.concatenate([np.full(len(t.track_xs_nm), t.trackID) for t in tracks])
+  all_pdgCodes   = np.concatenate([np.full(len(t.track_xs_nm), t.pdgCode) for t in tracks])
 
   #Calculate "buffer zone" to potentially process tracks that bleed into our image from outside of it via PSF
   if config.enable_psf_blur:
@@ -150,14 +171,15 @@ def makeMesoSPIMImages(tracks, config):
     buffer_z_nm = 0
 
   #Slice-by-slice processing
-  images = np.zeros((Nx, Ny, Nz), dtype=np.float32)
-
+  print("Generating images...")
+  
+  #TQDM ordered imap call 
   items = [(Nx,Ny,Nz,
             effective_pixel_size_um,
             buffer_xy_nm,buffer_z_nm,
             i,
             config.slice_depth_um,
-            all_xs,all_ys,all_zs,
+            all_xs,all_ys,all_zs,all_nVacancies,
             config.enable_psf_blur,
             sigma_xy_nm,sigma_z_nm,
             config.detected_photons_per_CC,
@@ -165,13 +187,14 @@ def makeMesoSPIMImages(tracks, config):
             config.enable_dark_current,config.dark_current,config.exposure_time_sec,
             config.camera_well_depth) for i in range(Nz)]
   
-  print("Generating images...")
-  #TQDM ordered imap call 
   with mp.Pool(config.nThreads) as pool:
     results = list(tqdm(pool.imap(image_processor, items), total=Nz))
+    for res in results:
+      print(res[0].shape)
 
-  #Combine results
-  images = np.stack(results, axis=-1)
+  images = [r[0] for r in results]
+  image_bounds_nm = np.array([r[1] for r in results])
+  images = np.stack(images,axis=2)
+  
 
-  #return camera images -- we will handle plotting in a separate step
-  return images
+  return images,image_bounds_nm
