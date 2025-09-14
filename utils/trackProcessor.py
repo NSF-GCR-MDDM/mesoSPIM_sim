@@ -11,6 +11,7 @@ class TrackObj:
                recoil_energy_MeV,
                u,v,w,
               track_xs_nm,track_ys_nm,track_zs_nm,track_nVacancies):
+    
     self.eventID=eventID
     self.trackID=trackID
     self.pdgCode = pdgCode
@@ -96,12 +97,59 @@ def get_trim_indices(trimSim,mc_energies_MeV,energy_width_MeV=0.002):
 
 def get_trim_tracks(trimSim, indices):
     return {
-      "xs_nm":      [trimSim["xs_nm"][i] for i in indices],
-      "ys_nm":      [trimSim["ys_nm"][i] for i in indices],
-      "zs_nm":      [trimSim["zs_nm"][i] for i in indices],
-      "nVacancies": [trimSim["nVacs"][i] for i in indices],
-      "energies":   [trimSim["energies_MeV"][i] for i in indices],
+      "xs_nm":            [trimSim["xs_nm"][i] for i in indices],
+      "ys_nm":            [trimSim["ys_nm"][i] for i in indices],
+      "zs_nm":            [trimSim["zs_nm"][i] for i in indices],
+      "nVacancies":       [trimSim["nVacs"][i] for i in indices],
+      "energies":         [trimSim["energies_MeV"][i] for i in indices],
+      "displacedAtoms_Z": [trimSim["displacedAtoms_Z"][i] for i in indices],
     }
+
+###########################
+##OPTICAL TRACK GENERATOR##
+###########################
+#Takes a track and generates a pseudo-optical track. Right now has hard-coded in configuration for LiF. TODO: make more general, edited by config file
+def genOpticalTrack(xs,ys,zs,displacedAtoms_Z,spacing_nm =  0.4):
+  if xs.size==0:
+    return np.array([]),np.array([]),np.array([]),np.array([])
+
+  #First restrict to Fluorine vacancies
+  optical_mask = displacedAtoms_Z==9
+  xs=xs[optical_mask]
+  ys=ys[optical_mask]
+  zs=zs[optical_mask]
+
+  #Cluster points at lattice sites
+  ixs = np.rint(xs / spacing_nm).astype(np.int64)
+  iys = np.rint(ys / spacing_nm).astype(np.int64)
+  izs = np.rint(zs / spacing_nm).astype(np.int64)
+
+  #Cluster
+  clusted_sites = np.column_stack((ixs,iys,izs))
+  unique_sites,original_indices,counts = np.unique(clusted_sites,axis=0,return_index=True,return_counts=True)
+
+  #Put back in original order
+  order = np.argsort(original_indices, kind="stable")
+  unique_sites = unique_sites[order]
+  counts = counts[order]
+
+  #Unpack track arrays
+  xs = (unique_sites[:, 0]).astype(np.float32)
+  ys = (unique_sites[:, 1]).astype(np.float32)
+  zs = (unique_sites[:, 2]).astype(np.float32)
+
+  #Limit to optically active sites
+  optical_mask = (counts==2)
+  if np.count_nonzero(optical_mask) == 0:
+    return np.array([]),np.array([]),np.array([]),np.array([])
+     
+  xs = xs[optical_mask]*spacing_nm
+  ys = ys[optical_mask]*spacing_nm
+  zs = zs[optical_mask]*spacing_nm
+
+  nOpticallyActiveVacancies = np.ones(np.count_nonzero(optical_mask), dtype=np.int32)
+
+  return np.asarray(xs),np.asarray(ys),np.asarray(zs),nOpticallyActiveVacancies
 
 #################
 ##TRACK ROTATOR##
@@ -158,7 +206,7 @@ def getRotatedCoords(items):
 ###########
 def trackProcessor(config):
 
-  #Calculate volume we're imaging TODO: This isn't that generic if we're talking TEM images, for example. May want to change var name
+  #Calculate volume we're imaging
   xmin_um = -config.crystal_dims_cm[0]*1e4 / 2.
   xmax_um = config.crystal_dims_cm[0]*1e4 / 2.
   ymin_um = -config.crystal_dims_cm[1]*1e4 / 2.
@@ -182,6 +230,7 @@ def trackProcessor(config):
   sampled_vs = []
   sampled_ws = []
   sampled_sources = []
+  sampled_codes = []
 
   #Loop through MC files, building up list of sampled particles
   for simInfo in config.MCSimInfos:
@@ -196,7 +245,6 @@ def trackProcessor(config):
     sampled_historyNums = np.random.choice(unique_historyNums,events_to_gen)
     
     #Step through sampled events, generating positions and loading mc sim quantites into lists
-
     for ievent,historyNum in enumerate(sampled_historyNums):
       #Get all indices corresponding to this history number
       sampled_indices = np.where(sim["historyNum"] == historyNum)[0]
@@ -218,6 +266,7 @@ def trackProcessor(config):
         sampled_origins_y_nm.append(y_nm)
         sampled_origins_z_nm.append(z_nm)
         sampled_sources.append(simInfo.label)
+        sampled_codes.append(sim["code"][idx])
 
   #Convert sampled lists to numpy arrays
   sampled_eventIDs = np.array(sampled_eventIDs)
@@ -230,6 +279,7 @@ def trackProcessor(config):
   sampled_origins_y_nm = np.array(sampled_origins_y_nm)
   sampled_origins_z_nm = np.array(sampled_origins_z_nm)
   sampled_sources = np.array(sampled_sources)
+  sampled_codes = np.array(sampled_codes,dtype=int)
 
   #Determine which trim files we need to step through
   unique_pdg_codes = list(np.unique(sampled_pdg_codes))
@@ -245,7 +295,14 @@ def trackProcessor(config):
       trimSim = dataLoader.loadTrimSim(trimInfo,config.loadIntoMemory)
 
       #Get all sampled corresponding to this PDG code
-      mask = (sampled_pdg_codes==pdgCode)
+      if not config.select_only_code is None:
+        mask = ((sampled_pdg_codes==pdgCode) & (sampled_codes == config.select_only_code))
+      else:
+        mask = (sampled_pdg_codes==pdgCode)
+        
+      if not np.any(mask):
+         continue
+         
       eventIDs = sampled_eventIDs[mask]
       energies_MeV = sampled_energies_MeV[mask]
       us = sampled_us[mask]
@@ -282,6 +339,12 @@ def trackProcessor(config):
         track_ys = trim_tracks["ys_nm"][i]
         track_zs = trim_tracks["zs_nm"][i]
         nVacancies = trim_tracks["nVacancies"][i]
+        displacedAtoms_Z = trim_tracks["displacedAtoms_Z"][i]
+
+        track_xs,track_ys,track_zs,nVacancies = genOpticalTrack(track_xs,track_ys,track_zs,displacedAtoms_Z)
+        if len(track_xs)==0:
+           continue
+        
         track_energy = trim_tracks["energies"][i]
 
         #Ensure vectors normalized
@@ -296,7 +359,7 @@ def trackProcessor(config):
         w = w/norm
 
         #Store these in track objects
-        tracks.append(TrackObj(eventID=eventIDs[i],trackID=trackID,pdgCode=pdgCode,sourceSim = sim_sources,
+        tracks.append(TrackObj(eventID=eventIDs[i],trackID=trackID,pdgCode=pdgCode,sourceSim = sim_sources[i],
           origin_x_nm=origins_x_nm[i],origin_y_nm=origins_y_nm[i],origin_z_nm=origins_z_nm[i],
           recoil_energy_MeV=track_energy,
           u=u,v=v,w=w,

@@ -5,7 +5,7 @@ import sys
 import awkward as ak
 
 def loadTrimSim(simInfo,loadIntoMemory=False):
-  required_keys = ["energies_eV", "xs_nm", "ys_nm", "zs_nm", "nVacs"]
+  required_keys = ["ionEnergy_eV", "xs_nm", "ys_nm", "zs_nm", "nVacs","displacedAtoms_Z"]
   sim = {}
   sim["h5file"] = h5py.File(simInfo.input_file, "r")
   sim["pdgCode"] = simInfo.pdgCode
@@ -21,7 +21,7 @@ def loadTrimSim(simInfo,loadIntoMemory=False):
       print("\t", key)
     sys.exit(1)
     
-  energies_eV = sim["h5file"]["energies_eV"][:]
+  energies_eV = sim["h5file"]["ionEnergy_eV"][:]
   sim["energies_MeV"] = energies_eV / 1.e6
   sim["isSorted"] = np.all(np.diff(sim["energies_MeV"]) >= 0)
 
@@ -30,12 +30,19 @@ def loadTrimSim(simInfo,loadIntoMemory=False):
     sim["ys_nm"] = sim["h5file"]["ys_nm"][:]
     sim["zs_nm"] = sim["h5file"]["zs_nm"][:]
     sim["nVacs"] = sim["h5file"]["nVacs"][:]
+    sim["displacedAtoms_Z"] = sim["h5file"]["displacedAtoms_Z"][:]
+  
   else:
     sim["xs_nm"] = sim["h5file"].get("xs_nm", None)
     sim["ys_nm"] = sim["h5file"].get("ys_nm", None)
     sim["zs_nm"] = sim["h5file"].get("zs_nm", None)
     sim["nVacs"] = sim["h5file"].get("nVacs", None)
+    sim["displacedAtoms_Z"] = sim["h5file"].get("displacedAtoms_Z", None)
+  
+  
   print(f"Loaded {simInfo.input_file}")
+
+
   return sim
 
 def flushAndCloseTrimSim(sim):
@@ -43,14 +50,14 @@ def flushAndCloseTrimSim(sim):
   sim["h5file"] = None
 
   if sim["loadIntoMemory"]:
-    for key in ["xs_nm", "ys_nm", "zs_nm", "nVacs"]:
+    for key in ["xs_nm", "ys_nm", "zs_nm", "nVacs","displacedAtoms_Z"]:
         sim[key] = None
 
 def loadMCSim(simInfo):
   mcSimFile = up.open(simInfo.input_file)
   sim = {}
   sim["tree"] = mcSimFile[simInfo.mcTreeName]
-  arrs = sim["tree"].arrays(["historyNum","energy","x","y","z","u","v","w","pdgCode"], library="ak")
+  arrs = sim["tree"].arrays(["historyNum","energy","x","y","z","u","v","w","pdgCode","code"], library="ak")
 
   # Check if jagged (Geant4-style) or flat (MCNP-style)
   is_jagged = isinstance(arrs["x"].layout, ak.contents.ListOffsetArray)
@@ -63,6 +70,7 @@ def loadMCSim(simInfo):
     sim["us"] = ak.flatten(arrs["u"], axis=1)
     sim["vs"] = ak.flatten(arrs["v"], axis=1)
     sim["ws"] = ak.flatten(arrs["w"], axis=1)
+    sim["code"] = ak.flatten(arrs["code"], axis=1)
 
     # Repeat historyNum to match flattened arrays
     sim["historyNum"] = ak.flatten(ak.broadcast_arrays(arrs["historyNum"], arrs["x"])[0], axis=1)
@@ -78,6 +86,7 @@ def loadMCSim(simInfo):
     sim["vs"] = arrs["v"]
     sim["ws"] = arrs["w"]
     sim["historyNum"] = arrs["historyNum"]
+    sim["code"] = arrs["code"]
 
   # Position handling
   if simInfo.position_sampling == "from_mc" and sim["xs_nm"] is not None:

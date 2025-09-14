@@ -27,7 +27,7 @@ class MCSimInfo:
 
 class Config:
   def __init__(self,*,output_prefix,crystal_dims_cm,run_time_days,optional_top_keys,
-               MCSims_block,trim_block,mesoSPIM_block,plotting_block):
+               MCSims_block,trim_block,mesoSPIM_block,plotting_block,select_only_code=None):
     self.output_prefix = output_prefix
     self.crystal_dims_cm = crystal_dims_cm
     self.run_time_days = run_time_days
@@ -35,6 +35,9 @@ class Config:
     self.seed = optional_top_keys["seed"]
     self.loadIntoMemory = optional_top_keys["loadIntoMemory"]
     np.random.seed(self.seed)
+
+    #OPTIONAL PARAMS
+    self.select_only_code = select_only_code
 
     #Check all parameters provided, file names exist, tree exists within file, no duplicate labels
     self.MCSimInfos = []
@@ -147,6 +150,11 @@ def loadConfig(filename):
     if key in data:
       optional_top_keys[key] = data[key]
 
+  if "select_only_code" in data:
+    select_only_code = int(data["select_only_code"])
+  else:
+    select_only_code = None
+
   # Validate MC sims block
   MCSims_block = data["mc_sim_params"]
   required_keys = ["input_file","events_per_cm3_per_day","position_sampling","label",]
@@ -209,5 +217,6 @@ def loadConfig(filename):
 
   config = Config(output_prefix=output_prefix,crystal_dims_cm=crystal_dims_cm,
                   run_time_days=runTimeDays,optional_top_keys = optional_top_keys,
-                  MCSims_block=MCSims_block,trim_block=trim_block,mesoSPIM_block=mesoSPIM_block,plotting_block=plotting_block)
+                  MCSims_block=MCSims_block,trim_block=trim_block,mesoSPIM_block=mesoSPIM_block,plotting_block=plotting_block,
+                  select_only_code=select_only_code)
   return config

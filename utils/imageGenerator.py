@@ -15,22 +15,20 @@ def voxelize_points(xs,ys,Nx,Ny,pixel_size):
   return image 
 
 #Takes flat arrays of image points (or candidate). Applyies gaussian smearing
-def apply_psf(xs, ys, zs, nVacancies, sigma_xy, sigma_z, overSampling=10):
+def apply_psf(xs, ys, zs, nVacancies, sigma_xy, sigma_z):
   n = len(xs)
   if n == 0:
     return np.array([]), np.array([]), np.array([])
 
-  # First: repeat points according to nVacancies
+  #Poisson sampling of # of detected photons
+  nVacancies = np.random.poisson(nVacancies)
+
+  #Now repeat the x,y,z sites based on the number of sampled photons
   xs_rep = np.repeat(xs, nVacancies.astype(np.int32))
   ys_rep = np.repeat(ys, nVacancies.astype(np.int32))
   zs_rep = np.repeat(zs, nVacancies.astype(np.int32))
 
-  # Second: apply oversampling to each of those
-  xs_rep = np.repeat(xs_rep, overSampling)
-  ys_rep = np.repeat(ys_rep, overSampling)
-  zs_rep = np.repeat(zs_rep, overSampling)
-
-  # Add random noise directly to repeated array
+  # Add random noise directly to repeated array to model the PSF blurring
   xs_smeared = xs_rep + np.random.normal(0.0, sigma_xy, size=xs_rep.shape)
   ys_smeared = ys_rep + np.random.normal(0.0, sigma_xy, size=ys_rep.shape)
   zs_smeared = zs_rep + np.random.normal(0.0, sigma_z, size=zs_rep.shape)
@@ -50,10 +48,9 @@ def image_processor(theta):
   all_nVacancies = theta[11]
   enable_psf_blur = theta[12]
   sigma_xy_nm,sigma_z_nm = theta[13],theta[14]
-  detected_photons_per_CC = theta[15]
-  enable_readout_noise, readout_noise = theta[16], theta[17]
-  enable_dark_current,dark_current,exposure_time_sec = theta[18],theta[19],theta[20]
-  camera_well_depth = theta[21]
+  enable_readout_noise, readout_noise = theta[15], theta[16]
+  enable_dark_current,dark_current,exposure_time_sec = theta[17],theta[18],theta[19]
+  camera_well_depth = theta[20]
 
   #Get bounds
   # TODO we eventually might want to make non-centered slices
@@ -75,13 +72,10 @@ def image_processor(theta):
   ys_nm = all_ys[mask]
   zs_nm = all_zs[mask]
   nVacancies = all_nVacancies[mask]
-    
-  #TODO
-  ##fudge_factors = {sim.pdg_code: sim.cc_per_vacancy for sim in config.Trim_sims}
 
   #Apply PSF
   if enable_psf_blur==True:
-    smeared_xs_nm,smeared_ys_nm,smeared_zs_nm = apply_psf(xs_nm,ys_nm,zs_nm,nVacancies,sigma_xy_nm,sigma_z_nm,detected_photons_per_CC)
+    smeared_xs_nm,smeared_ys_nm,smeared_zs_nm = apply_psf(xs_nm,ys_nm,zs_nm,nVacancies,sigma_xy_nm,sigma_z_nm)
 
     #Clip to image
     mask = ((smeared_xs_nm >= image_xbounds_nm[0]) & (smeared_xs_nm < image_xbounds_nm[1]) &
@@ -92,9 +86,9 @@ def image_processor(theta):
     zs_nm = smeared_zs_nm[mask]
   else:
     # Replicate each point by its corresponding number of vacancies
-    xs_nm = np.repeat(xs_nm, nVacancies)
-    ys_nm = np.repeat(ys_nm, nVacancies)
-    zs_nm = np.repeat(zs_nm, nVacancies)
+    xs_nm = np.repeat(xs_nm, nVacancies.astype(np.int32))
+    ys_nm = np.repeat(ys_nm, nVacancies.astype(np.int32))
+    zs_nm = np.repeat(zs_nm, nVacancies.astype(np.int32))
 
   #Subtract off offset -- only one z index the way we have this set up now
   xs_nm = xs_nm - image_xbounds_nm[0]
@@ -102,10 +96,6 @@ def image_processor(theta):
 
   #Voxelize
   image = voxelize_points(xs_nm,ys_nm,Nx,Ny,effective_pixel_size_um*1000)
-
-  # Scale intensity after voxelizing
-  if enable_psf_blur == False:
-      image *= detected_photons_per_CC
 
   #Apply noise
   if enable_readout_noise == True:
@@ -160,6 +150,16 @@ def makeMesoSPIMImages(tracks, config):
   all_trackIDs   = np.concatenate([np.full(len(t.track_xs_nm), t.trackID) for t in tracks])
   all_pdgCodes   = np.concatenate([np.full(len(t.track_xs_nm), t.pdgCode) for t in tracks])
 
+  #Get PDG-dependent fudge factors
+  detected_photons_per_CC_per_pdg = {}
+  for trimInfo in config.TrimSimInfos:
+    detected_photons_per_CC_per_pdg[str(trimInfo.pdgCode)] = trimInfo.cc_per_vacancy*config.detected_photons_per_CC
+
+  #Scale nVacancies appropriately
+  scaleFactors = np.asarray([detected_photons_per_CC_per_pdg[str(i)] for i in all_pdgCodes])
+  all_nVacancies = all_nVacancies * scaleFactors
+
+
   #Calculate "buffer zone" to potentially process tracks that bleed into our image from outside of it via PSF
   if config.enable_psf_blur:
     #Only voxelize/PSF region close to image
@@ -182,15 +182,12 @@ def makeMesoSPIMImages(tracks, config):
             all_xs,all_ys,all_zs,all_nVacancies,
             config.enable_psf_blur,
             sigma_xy_nm,sigma_z_nm,
-            config.detected_photons_per_CC,
             config.enable_readout_noise, config.readout_noise,
             config.enable_dark_current,config.dark_current,config.exposure_time_sec,
             config.camera_well_depth) for i in range(Nz)]
   
   with mp.Pool(config.nThreads) as pool:
     results = list(tqdm(pool.imap(image_processor, items), total=Nz))
-    for res in results:
-      print(res[0].shape)
 
   images = [r[0] for r in results]
   image_bounds_nm = np.array([r[1] for r in results])

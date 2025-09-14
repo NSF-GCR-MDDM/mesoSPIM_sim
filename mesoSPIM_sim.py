@@ -14,18 +14,23 @@ if __name__ == "__main__":
   trackInfo = trackProcessor.trackProcessor(config)
   print("Generated tracks!")
 
+  #plotter.plotTracks(trackInfo)
+
   #Voxelize, apply noise, PSF, etc.
   #images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
   images,image_bounds_nm = imageGenerator.makeMesoSPIMImages(trackInfo,config)
   print("Made mesosSPIM images!")
   print(images.shape,image_bounds_nm.shape)
+  
 
   #Plotting
   for i in range(images.shape[2]):
     image = images[:, :, i]  # slice in Z
-    plotter.plotImage(image,image_bounds_nm[i],config,trackInfo,vmax=config.camera_well_depth)
 
-  #Plot combined slice
+    plotter.plotImage(image,image_bounds_nm[i],config,trackInfo,vmax=config.camera_well_depth,logy=True)
+    #Plot combined slice
+
+  '''
   depth = 25
   Nz = images.shape[2]  # total number of Z slices
   for i in range(0, Nz, depth):
@@ -40,4 +45,5 @@ if __name__ == "__main__":
     bounds = [image_bounds_nm[0][0],image_bounds_nm[0][1],image_bounds_nm[0][2],image_bounds_nm[0][3],min_z,max_z]
 
     # ---- Plot ----
-    plotter.plotImage(combined_image, bounds, config, trackInfo, vmax=config.camera_well_depth)
+    plotter.plotImage(combined_image, bounds, config, trackInfo, vmax=config.camera_well_depth,logy=True)
+  '''

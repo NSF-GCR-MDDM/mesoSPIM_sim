@@ -5,7 +5,7 @@ from matplotlib.colors import LogNorm
 from matplotlib.patches import Patch
 from matplotlib.patches import FancyArrowPatch
 
-def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,log_scale=False):
+def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,logy=False):
 
   #Determining canvas window size somewhat arbitrarily
   max_x = 7.
@@ -35,13 +35,13 @@ def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,log_scale=
     effective_pixel_size = config.pixel_size_um / config.magnification
     extent = [0, width_px * effective_pixel_size, 0, height_px * effective_pixel_size]
 
-    if log_scale:
+    if logy:
         image = np.where(image <= 0, 1e-10, image)
         im = ax.imshow(image, norm=LogNorm(vmin=vmin, vmax=vmax),
                       cmap=cmap, origin="lower", interpolation='none', extent=extent)
     else:
         im = ax.imshow(image, vmin=vmin, vmax=vmax,
-                      cmap=cmap, origin="lower", extent=extent)
+                      cmap=cmap, origin="lower", interpolation='none', extent=extent)
     fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
   if not config.plot_vectors=="None":
@@ -51,6 +51,9 @@ def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,log_scale=
     all_zs = np.concatenate([t.track_zs_nm for t in tracks])
     all_trackIDs   = np.concatenate([np.full(len(t.track_xs_nm), t.trackID) for t in tracks])
     all_pdgCodes   = np.concatenate([np.full(len(t.track_xs_nm), t.pdgCode) for t in tracks])
+    all_origin_xs = np.concatenate([np.full(len(t.track_xs_nm), t.origin_x_nm) for t in tracks])
+    all_origin_ys = np.concatenate([np.full(len(t.track_xs_nm), t.origin_y_nm) for t in tracks])
+    all_origin_zs = np.concatenate([np.full(len(t.track_xs_nm), t.origin_z_nm) for t in tracks])
 
     #Keep colors consistent
     codes = np.array(all_pdgCodes)
@@ -65,6 +68,9 @@ def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,log_scale=
     xs_nm = all_xs[image_bounds_mask]
     ys_nm = all_ys[image_bounds_mask]
     zs_nm = all_zs[image_bounds_mask]
+    origin_xs_nm = all_origin_xs[image_bounds_mask]
+    origin_ys_nm = all_origin_ys[image_bounds_mask]
+    origin_zs_nm = all_origin_zs[image_bounds_mask]
     trackIDs = all_trackIDs[image_bounds_mask]
     pdgCodes = all_pdgCodes[image_bounds_mask]
     unique_trackIDs = np.unique(trackIDs)
@@ -74,12 +80,14 @@ def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,log_scale=
       track_mask = (trackIDs == trackID)
       track_xs_nm = xs_nm[track_mask] - image_bounds_nm[0]
       track_ys_nm = ys_nm[track_mask] - image_bounds_nm[2]
+      track_origin_xs_nm = origin_xs_nm[track_mask] - image_bounds_nm[0]
+      track_origin_ys_nm = origin_ys_nm[track_mask] - image_bounds_nm[2]
       track_pdgCode = pdgCodes[track_mask][0]
 
-      xstart_um = np.array(track_xs_nm[0])/1000.
-      xend_um = np.array(track_xs_nm[-1])/1000.
-      ystart_um = np.array(track_ys_nm[0])/1000.
-      yend_um = np.array(track_ys_nm[-1])/1000.
+      xstart_um = track_origin_xs_nm[0]/1000.
+      xend_um =track_xs_nm[-1]/1000.
+      ystart_um = track_origin_ys_nm[0]/1000.
+      yend_um = track_ys_nm[-1]/1000.
 
       dx = xend_um - xstart_um
       dy = yend_um - ystart_um
@@ -119,4 +127,35 @@ def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,log_scale=
       )
   
   plt.tight_layout()  # Optional, if you're not using it already
+  plt.show()
+
+
+#For debugging, plots tracks via scatter
+def plotTracks(trackInfo):
+  
+  colors = ["tab:blue","tab:orange","tab:green","tab:red","tab:purple",
+            "tab:brown","tab:pink","tab:gray","tab:olive","tab:cyan"]
+  
+  pdgCodes = []
+  for track in trackInfo:
+     if not track.pdgCode in pdgCodes:
+        pdgCodes.append(track.pdgCode)
+  
+  if len(pdgCodes)>10:
+     pdgCodes = pdgCodes[0:10]
+
+  #Plot 2D projection of all tracks. Color by PDG code
+  fig,ax = plt.subplots()
+
+  itrack=0
+  maxTracks=10000
+  for itrack,track in enumerate(trackInfo):
+    if itrack%100==0:
+      print(f"On track {itrack} of {len(trackInfo)}")
+    if track.pdgCode in pdgCodes:
+      idx = pdgCodes.index(track.pdgCode)
+      ax.scatter(track.track_xs_nm,track.track_ys_nm,color=colors[idx])
+      itrack+=1
+      if itrack>maxTracks:
+         break
   plt.show()
