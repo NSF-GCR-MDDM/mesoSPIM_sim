@@ -5,7 +5,7 @@ from matplotlib.colors import LogNorm
 from matplotlib.patches import Patch
 from matplotlib.patches import FancyArrowPatch
 
-def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,logy=False):
+def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,logz=True):
 
   #Determining canvas window size somewhat arbitrarily
   max_x = 7.
@@ -35,7 +35,7 @@ def plotImage(image,image_bounds_nm,config,tracks,vmin=0.5,vmax=10000,logy=False
     effective_pixel_size = config.pixel_size_um / config.magnification
     extent = [0, width_px * effective_pixel_size, 0, height_px * effective_pixel_size]
 
-    if logy:
+    if logz:
         image = np.where(image <= 0, 1e-10, image)
         im = ax.imshow(image, norm=LogNorm(vmin=vmin, vmax=vmax),
                       cmap=cmap, origin="lower", interpolation='none', extent=extent)

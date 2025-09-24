@@ -4,6 +4,7 @@ import multiprocessing
 import tqdm
 import uproot as up
 from . import treeUtils, dataLoader
+import matplotlib.pyplot as plt
 
 class TrackObj:
   def __init__(self,*,eventID,trackID,pdgCode,sourceSim,
@@ -118,7 +119,7 @@ def genOpticalTrack(xs,ys,zs,displacedAtoms_Z,spacing_nm =  0.4):
   xs=xs[optical_mask]
   ys=ys[optical_mask]
   zs=zs[optical_mask]
-
+  '''
   #Cluster points at lattice sites
   ixs = np.rint(xs / spacing_nm).astype(np.int64)
   iys = np.rint(ys / spacing_nm).astype(np.int64)
@@ -146,7 +147,7 @@ def genOpticalTrack(xs,ys,zs,displacedAtoms_Z,spacing_nm =  0.4):
   xs = xs[optical_mask]*spacing_nm
   ys = ys[optical_mask]*spacing_nm
   zs = zs[optical_mask]*spacing_nm
-
+  '''
   nOpticallyActiveVacancies = np.ones(np.count_nonzero(optical_mask), dtype=np.int32)
 
   return np.asarray(xs),np.asarray(ys),np.asarray(zs),nOpticallyActiveVacancies
@@ -338,10 +339,19 @@ def trackProcessor(config):
         track_xs = trim_tracks["xs_nm"][i]
         track_ys = trim_tracks["ys_nm"][i]
         track_zs = trim_tracks["zs_nm"][i]
+        '''
+        plt.hist2d(track_xs, track_ys)
+        plt.scatter(track_xs,track_ys)
+        plt.colorbar()
+        #plt.xlim(0,100000)
+        #plt.ylim(-1000,1000)
+        plt.show()
+        plt.savefig(f"track_{i}.png",dpi=100)
+        '''
         nVacancies = trim_tracks["nVacancies"][i]
         displacedAtoms_Z = trim_tracks["displacedAtoms_Z"][i]
 
-        track_xs,track_ys,track_zs,nVacancies = genOpticalTrack(track_xs,track_ys,track_zs,displacedAtoms_Z)
+        genOpticalTrack(track_xs,track_ys,track_zs,displacedAtoms_Z)
         if len(track_xs)==0:
            continue
         
@@ -373,15 +383,27 @@ def trackProcessor(config):
 
   #Rotate trim tracks
   print("Rotating trim tracks...")
+  '''
+  for t in tracks:
+    plt.hist2d(t.track_xs_nm, t.track_ys_nm)
+    plt.scatter(t.track_xs_nm,t.track_ys_nm)
+    plt.colorbar()
+    #plt.xlim(0,100000)
+    #plt.ylim(-1000,1000)
+    plt.show()
+  '''
+  
   p = multiprocessing.Pool(config.nThreads)
   items = [(t.u, t.v, t.w, t.track_xs_nm, t.track_ys_nm, t.track_zs_nm) for t in tracks]
   results = list(tqdm.tqdm(p.imap(getRotatedCoords,items,chunksize=50),total=len(items),disable=False))
   p.close()
   p.join()
   for track, (xs, ys, zs) in zip(tracks, results):
+    
     track.track_xs_nm = xs
     track.track_ys_nm = ys
     track.track_zs_nm = zs
+  
   print("Rotated TRIM tracks to match directions")
 
   #Apply offsets to put tracks in the correct position

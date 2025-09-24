@@ -2,6 +2,7 @@ from utils import configLoader, imageGenerator, trackProcessor, plotter
 import sys
 import os
 import numpy as np
+import h5py
 
 os.environ["OMP_NUM_THREADS"] = '1'
 if __name__ == "__main__":
@@ -23,6 +24,18 @@ if __name__ == "__main__":
   print(images.shape,image_bounds_nm.shape)
   
 
+  # Write to HDF5 file
+  '''
+  with h5py.File("elastic.h5", "w") as f:
+    # Create dataset with gzip compression
+    dset = f.create_dataset(
+        "dataset", 
+        data=images,
+        compression="gzip",      # or "lzf", "szip" (if supported)
+        compression_opts=4,      # gzip level: 0–9 (higher = smaller, slower)
+        chunks=True              # required for compression
+    )
+  '''
   #Plotting
   for i in range(images.shape[2]):
     image = images[:, :, i]  # slice in Z
@@ -30,6 +43,7 @@ if __name__ == "__main__":
     plotter.plotImage(image,image_bounds_nm[i],config,trackInfo,vmax=config.camera_well_depth,logy=True)
     #Plot combined slice
 
+  
   '''
   depth = 25
   Nz = images.shape[2]  # total number of Z slices
@@ -45,5 +59,5 @@ if __name__ == "__main__":
     bounds = [image_bounds_nm[0][0],image_bounds_nm[0][1],image_bounds_nm[0][2],image_bounds_nm[0][3],min_z,max_z]
 
     # ---- Plot ----
-    plotter.plotImage(combined_image, bounds, config, trackInfo, vmax=config.camera_well_depth,logy=True)
+    plotter.plotImage(combined_image, bounds, config, trackInfo, vmax=config.camera_well_depth,logz=True)
   '''
