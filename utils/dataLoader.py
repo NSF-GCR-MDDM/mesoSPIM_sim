@@ -39,9 +39,7 @@ def loadTrimSim(simInfo,loadIntoMemory=False):
     sim["nVacs"] = sim["h5file"].get("nVacs", None)
     sim["displacedAtoms_Z"] = sim["h5file"].get("displacedAtoms_Z", None)
   
-  
   print(f"Loaded {simInfo.input_file}")
-
 
   return sim
 

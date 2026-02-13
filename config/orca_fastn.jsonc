@@ -1,0 +1,41 @@
+{
+  "output_filename": "output/fastn_orca.h5", //Allowed types are h5 or root
+  "material_density": 3.32, //g/cm3
+  "crystal_dims_cm": [0.25,0.5,0.25], //x,y,z
+  "nThreads": 4,
+  "loadIntoMemory": false, //TRIM sims are typically large, leave this off by default even though its slower unless you're on a system with a lot of RAM
+
+  //sources is a dict of "name":{params}. Each source requires a "type" argument. Currently supported types are "MC" or "radiogenic"
+  //After specifying a type, these sources have additional required inputs
+  "radiogenic_sources": {
+    "decay_data_folder":"data/radiogenic/",
+    "sample_age_years":1e6,
+    "isotopes": {
+      "232Th": { //Requires isotope.h5 to exist in decayDataFolder, have correct format
+        "PPM":0.00005, //Reduced for runnning on laptop. 0.5-10PPB expected
+        "atomic_weight_grams":3.8530825e-22 //Mass of 1 atom
+      }
+    }
+  },
+
+  "trim_params": {
+    "trim_folder":"data/trim/" //Should contain PDG.h5 files for all required recoil tracks
+  },
+
+  "mesoSPIM_params": {
+    "camera": "Orca-Quest2", //"IRIS-15" or "Orca-Quest2"
+    "lens": "5x", //"5x" or "10x"
+    "image_size_pixels": [4096,2304], //y,x - If not specified will use defaults
+    "excitation_wavelength_nm": 445,
+    "emission_wavelength_nm": 600,
+    "slice_depth_um": 5.0,
+    //"psf_sigma_xy_nm": 1800, //If not specified will calculate ideal values, which are typically smaller than in data
+    //"psf_sigma_z_nm": 3800, //If not specified will calculate ideal values, which are typically smaller than in data
+    "num_slices_z": 5,
+    "exposure_time_sec": 40.0,
+    "enable_psf_blur": true,
+    "enable_dark_current": false,
+    "enable_readout_noise": false,
+    "detected_photons_per_CC": 200
+  }
+}

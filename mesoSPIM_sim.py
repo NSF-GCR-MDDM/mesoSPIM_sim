@@ -1,63 +1,96 @@
-from utils import configLoader, imageGenerator, trackProcessor, plotter
 import sys
 import os
+os.environ["OMP_NUM_THREADS"] = '1'
+import multiprocessing as mp
 import numpy as np
 import h5py
+from utils import configLoader, recoilGenerator, trimTrackAssigner, trackGenerator, imageGenerator, plotUtils
 
-os.environ["OMP_NUM_THREADS"] = '1'
 if __name__ == "__main__":
-  #Pass in config file
+  mp.set_start_method("spawn", force=True)
+
+  #Pass in config file - all this does is check input is valid
   configFilename = sys.argv[1]
   config = configLoader.loadConfig(configFilename)
   print("Loaded config!")
 
-  #Load data, replace recoils with TRIM tracks. After this you can apply any kind of instrumentation post-processing needed
-  trackInfo = trackProcessor.trackProcessor(config)
-  print("Generated tracks!")
+  #Get list of tracks to generate
+  recoils = []
+  #Deal with radiogenic recoils
+  if "radiogenic_sources" in config:
+    for isotope in config["radiogenic_sources"]["isotopes"].keys():
+      radiogenic_recoils = recoilGenerator.getRadiogenicRecoils(isotope,config)
+      recoils.extend(radiogenic_recoils)
+  #TODO deal with mc recoils
+  #TODO deal with other recoils
 
-  #plotter.plotTracks(trackInfo)
+  #Assign unique TRIM track indices to each recoil track
+  trimTrackAssigner.getTrimTrackIDs(recoils,config)
 
-  #Voxelize, apply noise, PSF, etc.
-  #images contain simualted mesoSPIM images, maps includes indices of which track they correspond to, noise, etc.
-  images,image_bounds_nm = imageGenerator.makeMesoSPIMImages(trackInfo,config)
-  print("Made mesosSPIM images!")
-  print(images.shape,image_bounds_nm.shape)
-  
+  #If we wanted here we could make some 1D hists of recoil spectra 
 
-  # Write to HDF5 file
-  '''
-  with h5py.File("elastic.h5", "w") as f:
-    # Create dataset with gzip compression
-    dset = f.create_dataset(
-        "dataset", 
-        data=images,
-        compression="gzip",      # or "lzf", "szip" (if supported)
-        compression_opts=4,      # gzip level: 0–9 (higher = smaller, slower)
-        chunks=True              # required for compression
-    )
-  '''
-  #Plotting
-  for i in range(images.shape[2]):
-    image = images[:, :, i]  # slice in Z
 
-    plotter.plotImage(image,image_bounds_nm[i],config,trackInfo,vmax=config.camera_well_depth,logy=True)
-    #Plot combined slice
 
-  
-  '''
-  depth = 25
-  Nz = images.shape[2]  # total number of Z slices
-  for i in range(0, Nz, depth):
-    end = min(i + depth, Nz)
+  #Given the number of Z slices, we need to generate image coords to plug into a multithreaded call. 
+  #The approach we'll take for now is assuming these images are centered in x,y, and start at one Z edge of the crystal. 
+  #Later we can allow the user to specify starting x,y coords for the images
+  print("Inserting tracks/making images")
+  nImages = config["mesoSPIM_params"]["num_slices_z"]
 
-    #Combine images
-    combined_image = np.sum(images[:, :, i:end], axis=2)
+  #
+  Nx = config["mesoSPIM_params"]["image_size_pixels"][1]
+  Ny = config["mesoSPIM_params"]["image_size_pixels"][0]
+  f = h5py.File("test.h5", "w")
+  dset = f.create_dataset(
+    "data",
+    shape=(nImages, Ny, Nx),
+    dtype=np.float32,
+    chunks=(1, Ny, Nx),
+    compression="gzip"
+  )
 
-    #Calculate bounds--for x,y these are the same, we need the min/max z though
-    min_z = np.min([image_bounds_nm[j][4] for j in range(i, end)])  # min z
-    max_z = np.max([image_bounds_nm[j][5] for j in range(i, end)])  # max z
-    bounds = [image_bounds_nm[0][0],image_bounds_nm[0][1],image_bounds_nm[0][2],image_bounds_nm[0][3],min_z,max_z]
+  for slice_num in range(0,nImages):
+    print(f"On image {slice_num+1} or {nImages}")
 
-    # ---- Plot ----
-    plotter.plotImage(combined_image, bounds, config, trackInfo, vmax=config.camera_well_depth,logz=True)
-  '''
+    effective_pixel_size_um = config["mesoSPIM_params"]["pixel_size_um"]/config["mesoSPIM_params"]["magnification"]
+    #Get bounds for this image
+    x_img_size_um = config["mesoSPIM_params"]["image_size_pixels"][1]*effective_pixel_size_um
+    y_img_size_um = config["mesoSPIM_params"]["image_size_pixels"][0]*effective_pixel_size_um
+    z_img_sice_um = config["mesoSPIM_params"]["slice_depth_um"]
+    x_min_um = 0 - x_img_size_um/2
+    x_max_um = 0 + x_img_size_um/2
+    y_min_um = 0 - y_img_size_um/2
+    y_max_um = 0 + y_img_size_um/2
+    z_min_um = 0 + slice_num*z_img_sice_um
+    z_max_um = 0 + slice_num*z_img_sice_um + z_img_sice_um
+    bounds_um = [x_min_um,x_max_um,y_min_um,y_max_um,z_min_um,z_max_um]
+
+    #Generate tracks for recoils within this volume + some buffer in all directions
+    recoils_for_image = trackGenerator.generateTracks(recoils,bounds_um,config,buffer_um=50)
+
+    '''
+    import matplotlib.pyplot as plt
+    for recoil in recoils_for_image:
+      xs = []
+      ys = []
+      for t in recoil.tracks:
+        for i in range(0,len(t.xs_nm)):
+          xs.append(t.xs_nm[i])
+          ys.append(t.ys_nm[i])
+      plt.scatter(xs,ys)
+      plt.show()
+      break
+    '''
+
+    #Generate image
+    largest_psf_sigma_um = max(config["mesoSPIM_params"]["psf_sigma_xy_nm"],config["mesoSPIM_params"]["psf_sigma_z_nm"])*1e-3
+    image = imageGenerator.generateMesoSPIMImage(recoils_for_image,bounds_um,config,buffer_um=5*largest_psf_sigma_um)
+    print("Image generated!")
+    
+    plotUtils.plotImage(image, bounds_um, config, recoils=None,vmin=0.5, vmax=10000, logz=False)
+
+    dset[slice_num, :, :] = image.astype(np.float32)
+    f.flush()
+
+    #Clear tracks_for_image to reduce memory
+    del recoils_for_image
