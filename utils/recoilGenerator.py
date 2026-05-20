@@ -34,7 +34,6 @@ global_sampled_zs = None
 global_valid_data = None
 global_sampled_event_ids = None
 
-
 #####################
 ##RADIIOGENIC STUFF##
 #####################

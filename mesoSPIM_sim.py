@@ -21,15 +21,13 @@ if __name__ == "__main__":
     for isotope in config["radiogenic_sources"]["isotopes"].keys():
       radiogenic_recoils = recoilGenerator.getRadiogenicRecoils(isotope,config)
       recoils.extend(radiogenic_recoils)
-  #TODO deal with mc recoils
-  #TODO deal with other recoils
+  #TODO deal with mc recoils - Need to reimplement
+  #TODO deal with other recoils - For example, a CEvNS source
 
   #Assign unique TRIM track indices to each recoil track
   trimTrackAssigner.getTrimTrackIDs(recoils,config)
 
-  #If we wanted here we could make some 1D hists of recoil spectra 
-
-
+  #TODO: If we wanted here we could make some 1D hists of recoil spectra 
 
   #Given the number of Z slices, we need to generate image coords to plug into a multithreaded call. 
   #The approach we'll take for now is assuming these images are centered in x,y, and start at one Z edge of the crystal. 
@@ -77,12 +75,13 @@ if __name__ == "__main__":
         for i in range(0,len(t.xs_nm)):
           xs.append(t.xs_nm[i])
           ys.append(t.ys_nm[i])
-      plt.scatter(xs,ys)
+        plt.scatter(xs,ys)
       plt.show()
       break
     '''
 
     #Generate image
+    
     largest_psf_sigma_um = max(config["mesoSPIM_params"]["psf_sigma_xy_nm"],config["mesoSPIM_params"]["psf_sigma_z_nm"])*1e-3
     image = imageGenerator.generateMesoSPIMImage(recoils_for_image,bounds_um,config,buffer_um=5*largest_psf_sigma_um)
     print("Image generated!")
@@ -90,6 +89,7 @@ if __name__ == "__main__":
     plotUtils.plotImage(image, bounds_um, config, recoils=None,vmin=0.5, vmax=10000, logz=False)
 
     dset[slice_num, :, :] = image.astype(np.float32)
+    
     f.flush()
 
     #Clear tracks_for_image to reduce memory
