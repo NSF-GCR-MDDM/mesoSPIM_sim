@@ -17,8 +17,7 @@ def loadConfig(filename):
   ###########################
   ##Validate top-level keys##
   ###########################
-  required_keys = ["output_filename","crystal_dims_cm","material_density",
-                   "trim_params", "mesoSPIM_params"]
+  required_keys = ["output_filename","crystal_dims_cm","trim_params", "detector_type"]
   for key in required_keys:
     if key not in data:
       print(f"Error! Config missing required key: '{key}'")
@@ -32,6 +31,14 @@ def loadConfig(filename):
   crystal_dims_cm = data["crystal_dims_cm"]
   if not len(crystal_dims_cm)==3:
     print("Error! Must pass in three dimensions for crystal size.")
+    sys.exit()
+
+  allowed_detector_types = ["mesoSPIM","TEM"]
+  if not data["detector_type"] in allowed_detector_types:
+    print(f"Error! Invalid detector type specified: '{data['detector_type']}!")
+    print("Valid choices are:")
+    for t in allowed_detector_types:
+      print(t)
     sys.exit()
 
   #Set default values if not supplied from data file
@@ -51,6 +58,15 @@ def loadConfig(filename):
         print(f"File {fname} requested for radiogenic source generation but not found")
         sys.exit()
 
+  #######################
+  ##Parse other sources##
+  #######################
+  if "external_sources" in data:
+    sources = [key or key in data["external_sources"].keys()]
+    for source in sources:
+      required_keys = ["filename","events_per_cm3_per_day","sampling"]
+      #TODO: Here
+      
   ############################
   ##Validate trim sims block##
   ############################
@@ -63,7 +79,8 @@ def loadConfig(filename):
   ##Validate mesoSPIM parameters##
   ################################
   mesoSPIM_block = data["mesoSPIM_params"]
-  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z","enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","detected_photons_per_CC"]
+  required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z",
+                   "enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","detected_photons_per_CC"]
   for key in required_keys:
     if key not in mesoSPIM_block:
       print(f"Error! Config block 'mesoSPIM_params' missing required key: '{key}'")

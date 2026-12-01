@@ -143,5 +143,5 @@ def getRadiogenicRecoils(isotope,config):
   return events
 
 #Need to reimplement this using our new structure
-def mcEventSampler(sourceName,sourceParams,config):
+def externalEventSamples(sourceName,sourceParams,config):
   return []

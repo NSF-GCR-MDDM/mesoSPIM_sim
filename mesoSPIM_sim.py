@@ -7,7 +7,7 @@ import h5py
 from utils import configLoader, recoilGenerator, trimTrackAssigner, trackGenerator, imageGenerator, plotUtils
 
 if __name__ == "__main__":
-  mp.set_start_method("spawn", force=True)
+  #mp.set_start_method("spawn", force=True)
 
   #Pass in config file - all this does is check input is valid
   configFilename = sys.argv[1]
@@ -21,13 +21,13 @@ if __name__ == "__main__":
     for isotope in config["radiogenic_sources"]["isotopes"].keys():
       radiogenic_recoils = recoilGenerator.getRadiogenicRecoils(isotope,config)
       recoils.extend(radiogenic_recoils)
-  #TODO deal with mc recoils - Need to reimplement
-  #TODO deal with other recoils - For example, a CEvNS source
+
+  #TODO deal with external sources
 
   #Assign unique TRIM track indices to each recoil track
   trimTrackAssigner.getTrimTrackIDs(recoils,config)
 
-  #TODO: If we wanted here we could make some 1D hists of recoil spectra 
+  #TODO: If we wanted here we could make some 1D hists of recoil spectra here
 
   #Given the number of Z slices, we need to generate image coords to plug into a multithreaded call. 
   #The approach we'll take for now is assuming these images are centered in x,y, and start at one Z edge of the crystal. 
@@ -35,10 +35,10 @@ if __name__ == "__main__":
   print("Inserting tracks/making images")
   nImages = config["mesoSPIM_params"]["num_slices_z"]
 
-  #
+  #Create output dataset
   Nx = config["mesoSPIM_params"]["image_size_pixels"][1]
   Ny = config["mesoSPIM_params"]["image_size_pixels"][0]
-  f = h5py.File("test.h5", "w")
+  f = h5py.File("test.h5", "w") #TODO: use right output name
   dset = f.create_dataset(
     "data",
     shape=(nImages, Ny, Nx),
@@ -47,6 +47,7 @@ if __name__ == "__main__":
     compression="gzip"
   )
 
+  #Slice and make your images
   for slice_num in range(0,nImages):
     print(f"On image {slice_num+1} or {nImages}")
 
@@ -66,6 +67,7 @@ if __name__ == "__main__":
     #Generate tracks for recoils within this volume + some buffer in all directions
     recoils_for_image = trackGenerator.generateTracks(recoils,bounds_um,config,buffer_um=50)
 
+    #Testing code for individual tracks
     '''
     import matplotlib.pyplot as plt
     for recoil in recoils_for_image:
@@ -77,20 +79,19 @@ if __name__ == "__main__":
           ys.append(t.ys_nm[i])
         plt.scatter(xs,ys)
       plt.show()
-      break
     '''
 
     #Generate image
-    
     largest_psf_sigma_um = max(config["mesoSPIM_params"]["psf_sigma_xy_nm"],config["mesoSPIM_params"]["psf_sigma_z_nm"])*1e-3
     image = imageGenerator.generateMesoSPIMImage(recoils_for_image,bounds_um,config,buffer_um=5*largest_psf_sigma_um)
     print("Image generated!")
     
+    #Plot, if requested
     plotUtils.plotImage(image, bounds_um, config, recoils=None,vmin=0.5, vmax=10000, logz=False)
 
+    #Save image to output file
     dset[slice_num, :, :] = image.astype(np.float32)
     
+    #Free up memory
     f.flush()
-
-    #Clear tracks_for_image to reduce memory
     del recoils_for_image
