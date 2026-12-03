@@ -1,42 +1,31 @@
 {
   "output_filename": "output/radiogenic_olivine_1e6_50PPT.h5",  //Allowed types are h5 or root
-  "material_density": 3.32,                                     //g*cm-3, used for radiogenic bgnd sampling
-  "crystal_dims_cm": [0.25,0.5,0.25],                           //x,y,z crystal dimensions
   "nThreads": 4,                                                //Multiprocessing cores
-  "loadIntoMemory": false,                                      //TRIM sims can be large, by default we keep them on disk. If you're on a system with 
-                                                                //a lot of RAM, you can try setting to True to speed up TRIM sampling
+  "vacancy_grid_size_nm": 92,                                   //Vacancies are binned on this grid. 0 disables binning. Warns if > pixel size/10
+  "material_density": 3.32,                                     //g*cm-3, required if any source is radiogenic
 
-  //Include this block if you want to have radiogenic backgrounds in your simulated data
-  "radiogenic_sources": {
-    "decay_data_folder":"data/radiogenic/",                     //folder with "<isotope>.h5" files in it, output from decayChainGenerator code
-    "sample_age_years":1e6,                                     //Age of sample in years
-    "isotopes": {
-      "232Th": {                                                //Requires <isotope>.h5 file in decay_data_folder
-        "PPM":0.00005,                                          //For olivine, 0.5-10PPB expected
-        "atomic_weight_grams":3.8530825e-22                     //Mass of 1 atom of above isotopes in grams
-      }
+  //Particle sources. Each has a type ("external" or "radiogenic") and its own parameters
+  "sources": {
+    "dd_neutrons": {
+      "type": "external",
+      "filename": "data/sources/dd.root",
+      "events_per_cm3_per_day": 4.51e7,
+      "run_time_days": 0.04,
+      "sampling": "uniform"
     }
   },
 
-  //Include this block for external sources. We require a strict input format, to be specified
-  "external_sources": {
-    //One dict per source
-    "cosmic_muons": {
-      "filename": "",                                           //G4 or MCNP recoil tree, or custom generated events
-      "events_per_cm3_per_day": 0,                              //Rate normalization
-      "sampling": "uniform"                                     //"uniform" randomly samples event location. "MC" uses pre-existing locations
-    }                                                           //which requires an exact match with specified crystal dims in top key
-  },
-
-  //Right now this is just the TRIM folder. But you could have fudge factors for optically-active color centers per vacancy, for example
+  //Right now this is just the TRIM folder. But we could have fudge factors for optically-active color centers per vacancy, for example
   "trim_params": {
-    "trim_folder":"data/trim/"                                  //Should contain <PDG>.h5 files for all required recoil tracks
+    "trim_folder":"data/trim/LiF/",                                 //Should contain <PDG>.h5 files for all required recoil tracks
+    "efficiency_folder":"data/efficiencies/LiF/",                   //Should contain <PDG>.csv efficiency curves. Missing curves use efficiency of 1
+    "energy_precision_frac": 0.02                               //TRIM tracks are sampled within +-this fraction of the recoil energy
   },
 
   //Expects a block of <detector_type>_params for your specific detection type
   "detector_type":"mesoSPIM",
 
-  //mesoSPIM parameters
+  //mesoSPIM parameters - TODO: Add measured noise parameters as an input as opposed to camera noise specs
   "mesoSPIM_params": {
     "camera": "Orca-Quest2",                                    //"IRIS-15" or "Orca-Quest2", for noise model
     "lens": "5x",                                               //"5x" or "10x"
@@ -44,15 +33,13 @@
     "excitation_wavelength_nm": 445,                            //Used for theoretical estimates of PSF
     "emission_wavelength_nm": 600,                              //Used for theoretical estimates of the PSF
     "slice_depth_um": 20.0,                                     //Light sheet thickness
-    //"psf_sigma_xy_nm": 1800,                                  //If not specified, uses theoretical values
-    //"psf_sigma_z_nm": 3800,                                   //If not specified, uses theoretical values
-    "num_slices_z": 1,                                          //How many z-slices to image. Currently starts in the center of the crystal
-    "exposure_time_sec": 40.0,                                  //For noise model currently, later could also scale signal based on this
+    "psf_sigma_xy_nm": 2450,                                    //If not specified, uses theoretical values
+    "psf_sigma_z_nm": 20000,                                    //20 um FWHM. If not specified, uses theoretical values
+    "num_slices_z": 1,                                          //How many z-slices to image. Frames start at the FOV corner
+    "exposure_time_sec": 40.0,                                  //For noise model currently, later could also scale signal based on this and laser intensity
     "enable_psf_blur": true,                                    //Flag to enable/disable PSF smearing
     "enable_dark_current": false,                               //Flag to add exposure-dependent noise
     "enable_readout_noise": false,                              //Flag to enable readout-noise
-    "enable_background_images": false,                          //Rather than noise model, sample pre-computed background images
-    "background_images_file": "",                               //Only matters if the above is true
-    "detected_photons_per_CC": 50                               //Arbitrary scaling factor from nVacs to # detected ADC counts
+    "detected_photons_per_CC": 50                               //Scaling factor from nVacs to # detected ADC counts, derived from data
   }
 }

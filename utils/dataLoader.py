@@ -1,105 +1,75 @@
 import uproot as up
 import numpy as np
-import h5py
-import sys
 import awkward as ak
+import os 
+import h5py
 
-def loadTrimSim(simInfo,loadIntoMemory=False):
-  required_keys = ["ionEnergy_eV", "xs_nm", "ys_nm", "zs_nm", "nVacs","displacedAtoms_Z"]
-  sim = {}
-  sim["h5file"] = h5py.File(simInfo.input_file, "r")
-  sim["pdgCode"] = simInfo.pdgCode
-  sim["loadIntoMemory"]=loadIntoMemory
-  keys_present = list(sim["h5file"].keys())
+#Load a G4 recoilTree (one event per entry, one vector element per recoil) into flat per-recoil numpy arrays, converted to internal units
+def loadRecoilTree(filename):
+  with up.open(filename) as f:
+    arrs = f["recoilTree"].arrays(["historyNum","pdgCode","energy","x","y","z","u","v","w","time","recoilIndex","parentRecoilIndex"], library="ak")
 
-  # Check for missing datasets
-  missing = [k for k in required_keys if k not in keys_present]
-  if missing:
-    print(f"Warning: {simInfo.input_file} is missing datasets: {missing}")
-    print("Available keys are:")
-    for key in keys_present:
-      print("\t", key)
-    sys.exit(1)
-    
-  energies_eV = sim["h5file"]["ionEnergy_eV"][:]
-  sim["energies_MeV"] = energies_eV / 1.e6
-  sim["isSorted"] = np.all(np.diff(sim["energies_MeV"]) >= 0)
+  #Number of recoils in each event, used to repeat historyNum once per recoil
+  counts = ak.to_numpy(ak.num(arrs["energy"]))
 
-  if loadIntoMemory:
-    sim["xs_nm"] = sim["h5file"]["xs_nm"][:]
-    sim["ys_nm"] = sim["h5file"]["ys_nm"][:]
-    sim["zs_nm"] = sim["h5file"]["zs_nm"][:]
-    sim["nVacs"] = sim["h5file"]["nVacs"][:]
-    sim["displacedAtoms_Z"] = sim["h5file"]["displacedAtoms_Z"][:]
-  
+  data = {}
+  data["historyNum"] = np.repeat(ak.to_numpy(arrs["historyNum"]), counts)
+  data["pdgCode"] = ak.to_numpy(ak.flatten(arrs["pdgCode"]))
+  data["KE_MeV"] = ak.to_numpy(ak.flatten(arrs["energy"]))
+  data["x_nm"] = ak.to_numpy(ak.flatten(arrs["x"]))*1e6 #mm to nm
+  data["y_nm"] = ak.to_numpy(ak.flatten(arrs["y"]))*1e6 #mm to nm
+  data["z_nm"] = ak.to_numpy(ak.flatten(arrs["z"]))*1e6 #mm to nm
+  data["u"] = ak.to_numpy(ak.flatten(arrs["u"]))
+  data["v"] = ak.to_numpy(ak.flatten(arrs["v"]))
+  data["w"] = ak.to_numpy(ak.flatten(arrs["w"]))
+  data["time_sec"] = ak.to_numpy(ak.flatten(arrs["time"]))*1e-9 #ns to s
+  data["recoilIndex"] = ak.to_numpy(ak.flatten(arrs["recoilIndex"]))
+  data["parentRecoilIndex"] = ak.to_numpy(ak.flatten(arrs["parentRecoilIndex"]))
+
+  print(f"Loaded {filename}")
+  return data
+
+#Load an efficiency curve (<pdg>.csv: ion energy in keV, efficiency) into energies in MeV and efficiencies.
+#If efficiency curve doesn't exist, return efficiency=1
+def loadEfficiencyCurve(filename):
+  if not os.path.exists(filename):
+    energies_MeV = np.array([0.])
+    efficiencies = np.array([1.])
   else:
-    sim["xs_nm"] = sim["h5file"].get("xs_nm", None)
-    sim["ys_nm"] = sim["h5file"].get("ys_nm", None)
-    sim["zs_nm"] = sim["h5file"].get("zs_nm", None)
-    sim["nVacs"] = sim["h5file"].get("nVacs", None)
-    sim["displacedAtoms_Z"] = sim["h5file"].get("displacedAtoms_Z", None)
-  
-  print(f"Loaded {simInfo.input_file}")
+    eff = np.loadtxt(filename, delimiter=",", skiprows=1)
+    energies_MeV = eff[:,0]/1e3 #keV to MeV
+    efficiencies = eff[:,1]
+  return energies_MeV, efficiencies
 
-  return sim
+#Load only pdgCode and energy from a G4 recoilTree, and return the highest recoil energy (MeV) for each PDG code
+def loadMaxEnergiesByPDG(filename):
+  with up.open(filename) as f:
+    arrs = f["recoilTree"].arrays(["pdgCode","energy"], library="ak")
+  pdgs = ak.to_numpy(ak.flatten(arrs["pdgCode"]))
+  energies_MeV = ak.to_numpy(ak.flatten(arrs["energy"]))
 
-def flushAndCloseTrimSim(sim):
-  sim["h5file"].close()
-  sim["h5file"] = None
+  max_energies = {}
+  for pdg in np.unique(pdgs):
+    max_energies[int(pdg)] = energies_MeV[pdgs == pdg].max()
+  return max_energies
 
-  if sim["loadIntoMemory"]:
-    for key in ["xs_nm", "ys_nm", "zs_nm", "nVacs","displacedAtoms_Z"]:
-        sim[key] = None
-
-def loadMCSim(simInfo):
-  mcSimFile = up.open(simInfo.input_file)
-  sim = {}
-  sim["tree"] = mcSimFile[simInfo.mcTreeName]
-  arrs = sim["tree"].arrays(["historyNum","energy","x","y","z","u","v","w","pdgCode","code"], library="ak")
-
-  # Check if jagged (Geant4-style) or flat (MCNP-style)
-  is_jagged = isinstance(arrs["x"].layout, ak.contents.ListOffsetArray)
-  if is_jagged:
-    sim["energies_MeV"] = ak.flatten(arrs["energy"], axis=1)
-    sim["pdgCodes"] = ak.flatten(arrs["pdgCode"], axis=1)
-    sim["xs_nm"] = ak.flatten(arrs["x"], axis=1)
-    sim["ys_nm"] = ak.flatten(arrs["y"], axis=1)
-    sim["zs_nm"] = ak.flatten(arrs["z"], axis=1)
-    sim["us"] = ak.flatten(arrs["u"], axis=1)
-    sim["vs"] = ak.flatten(arrs["v"], axis=1)
-    sim["ws"] = ak.flatten(arrs["w"], axis=1)
-    sim["code"] = ak.flatten(arrs["code"], axis=1)
-
-    # Repeat historyNum to match flattened arrays
-    sim["historyNum"] = ak.flatten(ak.broadcast_arrays(arrs["historyNum"], arrs["x"])[0], axis=1)
-
-  else:
-    # Already flat (MCNP-style)
-    sim["energies_MeV"] = arrs["energy"]
-    sim["pdgCodes"] = arrs["pdgCode"]
-    sim["xs_nm"] = arrs["x"]
-    sim["ys_nm"] = arrs["y"]
-    sim["zs_nm"] = arrs["z"]
-    sim["us"] = arrs["u"]
-    sim["vs"] = arrs["v"]
-    sim["ws"] = arrs["w"]
-    sim["historyNum"] = arrs["historyNum"]
-    sim["code"] = arrs["code"]
-
-  # Position handling
-  if simInfo.position_sampling == "from_mc" and sim["xs_nm"] is not None:
-    x_center = (sim["xs_nm"].max() + sim["xs_nm"].min()) / 2
-    y_center = (sim["ys_nm"].max() + sim["ys_nm"].min()) / 2
-    z_center = (sim["zs_nm"].max() + sim["zs_nm"].min()) / 2
-    sim["xs_nm"] = sim["xs_nm"] - x_center
-    sim["ys_nm"] = sim["ys_nm"] - y_center
-    sim["zs_nm"] = sim["zs_nm"] - z_center
-  else:
-    sim["xs_nm"] = None
-    sim["ys_nm"] = None
-    sim["zs_nm"] = None
-
-  mcSimFile.close()
-  print(f"Loaded {simInfo.input_file}")
-  return sim
-
+#Compute the furthest any vacancy lands from its track start, over TRIM tracks at the highest energy of each PDG
+#TRIM files are <pdg>.h5 in trim_folder. PDGs without a TRIM file are skipped
+def loadMaxTrackReach(trim_folder,max_energies_by_pdg,energy_precision_frac):
+  max_reach_nm = 0.
+  for pdg,max_energy_MeV in max_energies_by_pdg.items():
+    trimPath = os.path.join(trim_folder,str(pdg)+".h5")
+    if not os.path.exists(trimPath):
+      continue
+    with h5py.File(trimPath,"r") as f:
+      trim_energies_MeV = f["ionEnergy_eV"][:]/1e6
+      #If the highest energy is above the TRIM library, use the library's highest energy tracks
+      energy_MeV = min(max_energy_MeV, trim_energies_MeV.max())
+      track_indices = np.where(np.abs(trim_energies_MeV - energy_MeV) <= energy_precision_frac*energy_MeV)[0]
+      for idx in track_indices:
+        xs = f["xs_nm"][idx]
+        if len(xs) == 0:
+          continue
+        reach_nm = np.sqrt(xs**2 + f["ys_nm"][idx]**2 + f["zs_nm"][idx]**2).max()
+        max_reach_nm = max(max_reach_nm, reach_nm)
+  return max_reach_nm

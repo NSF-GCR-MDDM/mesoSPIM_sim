@@ -1,14 +1,18 @@
 import os
 import h5py
 import numpy as np
-import sys
+from utils import dataLoader
 
-def getTrimIndices(path,pdg,energies,width_MeV=0.001):
-  #For efficiently finding the indices in the trim file, start by sorting the requested energies, retaining the original indices
+def getTrimIndices(path,efficiency_path,pdg,energies,energy_precision_frac):
+  #Recoil energies to find TRIM tracks for. Output indices stay in this same order
   recoil_energies = np.asarray(energies)
-  #Find the min/max energies we need to find in our trim track library for chosing a track
-  min_requested_energy = recoil_energies.min() - width_MeV
-  max_requested_energy = recoil_energies.max() + width_MeV
+  #Default to -1, meaning no TRIM track for this recoil
+  trim_indices = np.full(len(recoil_energies), -1, dtype=np.int64)
+
+  #Apply efficiency curve to decide which recoils produce vacancies. Above the curve, efficiency is 1
+  curve_energies_MeV, curve_efficiencies = dataLoader.loadEfficiencyCurve(efficiency_path)
+  efficiencies = np.interp(recoil_energies, curve_energies_MeV, curve_efficiencies, right=1.0)
+  keep_mask = np.random.uniform(size=len(recoil_energies)) < efficiencies
 
   #Open TRIM file, get ionEnergy_eV column
   with h5py.File(path, 'r') as f:
@@ -18,49 +22,63 @@ def getTrimIndices(path,pdg,energies,width_MeV=0.001):
     trim_sorted_idx = np.argsort(trim_energies)
     trim_energies_sorted = trim_energies[trim_sorted_idx]
 
-    #TODO later: we could change this to not hard exit and allow the final bin to be used as well
-    if min_requested_energy<=trim_energies_sorted[0] or max_requested_energy>=trim_energies_sorted[-1]:
-      print(f"Error! Min/max energies in the TRIM sim for {pdg} are: {trim_energies_sorted[0]},{trim_energies_sorted[-1]}")
-      print(f"Recoil events were requested with min/max energies of {min_requested_energy},{max_requested_energy} (including widths)")
-      sys.exit()
-
     #Now we need to do our searchsorted and chose our index in that range
-    lower_bounds = np.searchsorted(trim_energies_sorted, recoil_energies - width_MeV, side='left')
-    upper_bounds = np.searchsorted(trim_energies_sorted, recoil_energies + width_MeV, side='right')
-    sampled_indices =  np.random.randint(lower_bounds,upper_bounds)
+    lower_bounds = np.searchsorted(trim_energies_sorted, recoil_energies*(1. - energy_precision_frac), side='left')
+    upper_bounds = np.searchsorted(trim_energies_sorted, recoil_energies*(1. + energy_precision_frac), side='right')
 
-    #Return correct trim indices
-    return trim_sorted_idx[sampled_indices]
+    #Warn if any recoils are above the highest energy TRIM track
+    if recoil_energies.max() > trim_energies_sorted[-1]:
+      print(f"Warning: for {pdg} recoils highest energy is {recoil_energies.max()} MeV but tracks only found up to {trim_energies_sorted[-1]} MeV!")
+
+    #Warn if any recoils are below the lowest energy TRIM track, but only if the library starts above 1 keV.
+    #Libraries starting at tens of eV miss only recoils the efficiency curves already remove
+    low_energy_warning_MeV = 0.001
+    if trim_energies_sorted[0] > low_energy_warning_MeV and recoil_energies.min() < trim_energies_sorted[0]:
+      print(f"Warning: for {pdg} recoils lowest energy is {recoil_energies.min()} MeV but tracks only found down to {trim_energies_sorted[0]} MeV!")
+
+
+    #Skip recoils that failed efficiency or have no TRIM track in their energy window
+    valid_energy_mask = upper_bounds > lower_bounds
+    valid = keep_mask & valid_energy_mask
+    sampled_indices =  np.random.randint(lower_bounds[valid],upper_bounds[valid])
+
+    #Return correct trim indices, -1 where no TRIM track is assigned
+    trim_indices[valid] = trim_sorted_idx[sampled_indices]
+    return trim_indices
 
 def getTrimTrackIDs(recoils,config):
-  #Get trim paths
+  #Get trim and efficiency folders. Files are named <pdg>.h5 and <pdg>.csv
   trimFolder = config["trim_params"]["trim_folder"]
-  trimPaths = {}
-  for trimFilename in os.listdir(trimFolder):
-    if trimFilename.endswith(".h5"):
-      pdgCode = trimFilename[:trimFilename.find(".")]
-      trimPaths[pdgCode] = os.path.join(trimFolder,trimFilename)
+  efficiencyFolder = config["trim_params"]["efficiency_folder"]
 
   #Dict for storing energies we need to sample trim tracks for, and counts for later re-associating with the TRIM tracks
   energies_to_sample = {} #One list for each PDG
   lookup_dict = {} #Indexed by (evID,trackID), contains the entry index in the array of energies for this track's pdg code
-  for pdg in trimPaths.keys():
-     energies_to_sample[pdg] = []
 
   for iev,ev in enumerate(recoils):
-     for itrack,track in enumerate(ev.tracks):
-        pdg_str = str(track.pdg)
-        energies_to_sample[pdg_str].append(track.energy_MeV)
-        lookup_dict[(iev,itrack)] = len(energies_to_sample[pdg_str])-1
+    for itrack,track in enumerate(ev.tracks):
+      pdg_str = str(track.pdg)
+      if pdg_str not in energies_to_sample:
+        energies_to_sample[pdg_str] = []
+      energies_to_sample[pdg_str].append(track.energy_MeV)
+      lookup_dict[(iev,itrack)] = len(energies_to_sample[pdg_str])-1
         
-  #Get indices of those energies in each trim file 
+  #Get indices of those energies in each trim file. If no TRIM file exists for a PDG, warn and mark all its tracks -1
   trim_indices = {}
   for pdg,energies in energies_to_sample.items():
-     if len(energies)>0:
-       trim_indices[pdg] = getTrimIndices(trimPaths[pdg],pdg,energies)
+    trimPath = os.path.join(trimFolder,pdg+".h5")
+    efficiencyPath = os.path.join(efficiencyFolder,pdg+".csv")
+    if not os.path.exists(efficiencyPath):
+      print(f"Warning: no efficiency curve found for {pdg} at {efficiencyPath}, using efficiency of 1")
+    if not os.path.exists(trimPath):
+      print(f"Warning: no TRIM file found for {pdg} at {trimPath}, skipping {len(energies)} recoils")
+      trim_indices[pdg] = np.full(len(energies), -1, dtype=np.int64)
+    else:
+      trim_indices[pdg] = getTrimIndices(trimPath,efficiencyPath,pdg,energies,config["trim_params"]["energy_precision_frac"])
 
-  #Finally store the index in the trim library in the track
+  #Finally store the index in the trim library in the track. Tracks with no TRIM track keep -1 and are handled in trackSampler
   for iev,ev in enumerate(recoils):
-     for itrack,track in enumerate(ev.tracks):
-       list_idx = lookup_dict[(iev,itrack)]
-       track.trim_index = trim_indices[str(track.pdg)][list_idx]
+    for itrack,track in enumerate(ev.tracks):
+      list_idx = lookup_dict[(iev,itrack)]
+      track.trim_index = trim_indices[str(track.pdg)][list_idx]
+      

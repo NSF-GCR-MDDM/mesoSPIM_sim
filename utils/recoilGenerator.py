@@ -1,140 +1,100 @@
 import numpy as np
-import uproot as up
-import h5py
-import os
-import sys
 import multiprocessing as mp
-from multiprocessing.pool import ThreadPool
 import tqdm
+from utils import dataLoader
 
-#An event consists of an origin and one or more steps. Each step can have multiple particles.
-#In most cases, we will only have one step per event. An example where this is more complicated
-#is radiogenic backgrounds, where we have multiple pairs of particles emitted from different portions
-#of the decay chain. Each segment consists of all particles emitted from a particular point
+##################
+##CUSTOM CLASSES##
+##################
+#An event consists of an origin and one or more tracks. In most cases, we have only one track per
+#event. For things like thermal neutron capture on 6Li, or radiogenic decays, multiple tracks can
+#be a part of the event.
 class Event():
   def __init__(self,origin,source):
     self.origin = origin #is in nm
     self.source = source
     self.tracks = []
+    self.event_id = None #Assigned globally after all sources are merged
 
 class Track():
-  def __init__(self,track_id,parent_track_id,pdg,u,v,w,energy_MeV):
-    self.track_id = track_id
-    self.parent_track_id = parent_track_id
+  def __init__(self,pdg,u,v,w,energy_MeV,start_point,recoil_index,parent_recoil_index):
+    self.track_id = None #Assigned globally after all sources are merged
+    self.recoil_index = recoil_index
+    self.parent_recoil_index = parent_recoil_index
     self.pdg = pdg
     self.u = u
     self.v = v
     self.w = w
     self.energy_MeV = energy_MeV
+    self.start_point = start_point #[x,y,z], in nm
+    self.end_point = None #[x,y,z], in nm. The PKA endpoint, set in trackSampler once the TRIM track is placed
 
-global_isotope = None
-global_sampled_xs = None
-global_sampled_ys = None
-global_sampled_zs = None
-global_valid_data = None
+####################
+##GLOBAL VARIABLES##
+####################
+#When running multithreaded, each instance gets its own copy of these variable
+global_sampled_locs = None
+global_recoil_data = None
 global_sampled_event_ids = None
+global_source_name = None
 
-#####################
-##RADIIOGENIC STUFF##
-#####################
-def initRadiogenicEventSampler(isotope,sampled_xs,sampled_ys,sampled_zs,valid_data,sampled_event_ids):
-  global global_isotope,global_sampled_xs,global_sampled_ys,global_sampled_zs,global_valid_data,global_sampled_event_ids
-  global_isotope = isotope
-  global_sampled_xs = sampled_xs
-  global_sampled_ys = sampled_ys
-  global_sampled_zs = sampled_zs
-  global_valid_data = valid_data
-  global_sampled_event_ids = sampled_event_ids
+############################################
+##MAIN FUNCTION CALLED TO GENERATE RECOILS##
+############################################
+def genRecoils(config):
+  #Region to sample event origins in, shared by all sources
+  sampling_region = getSamplingBounds(config)
 
-def radiogenicEventSampler(idx):
-  isotope = global_isotope
-  sampled_xs = global_sampled_xs
-  sampled_ys = global_sampled_ys
-  sampled_zs = global_sampled_zs
-  valid_data = global_valid_data
-  sampled_event_ids = global_sampled_event_ids
-  tracks = []
+  recoils = []
+  for sourceName,sourceParams in config["sources"].items():
+    if sourceParams["type"] == "radiogenic":
+      #TODO: This needs to select the appropriate number of events for radiogenic decay chains, based on 
+      #sample age
+      #source_recoils = genRadiogenicRecoils(sourceName,sourceParams,config) 
+      print("TODO")
+      source_recoils = []
+    else:
+      source_recoils = genSourceRecoils(sourceName,sourceParams,sampling_region,config)
 
-  #Sample origin uniformly throughout xtal
-  origin = [sampled_xs[idx], sampled_ys[idx], sampled_zs[idx]]
+    recoils.extend(source_recoils)
 
-  #Get the start and end indices for this event within valid_data
-  start = np.searchsorted(valid_data["event_id"], sampled_event_ids[idx], side='left')
-  end = np.searchsorted(valid_data["event_id"], sampled_event_ids[idx], side='right')
+  assignGlobalIDs(recoils)
+  return recoils, sampling_region
 
-  for track_idx in range(start,end):
-    #Create track object
-    t = Track(
-        track_id=valid_data["track_id"][track_idx],
-        parent_track_id=valid_data["parent_track_id"][track_idx],
-        pdg=valid_data["pdg"][track_idx],
-        u=valid_data["u"][track_idx],
-        v=valid_data["v"][track_idx],
-        w=valid_data["w"][track_idx],
-        energy_MeV=valid_data["KE_MeV"][track_idx]
-    )
-    tracks.append(t)
 
-  #Fill events, skip if tracks is empty
-  if tracks:
-    ev = Event(origin=origin, source=isotope)
-    ev.tracks = tracks
-    return ev
+def genSourceRecoils(sourceName,sourceParams,sampling_region,config):
+  #Load recoil tree into memory
+  data = dataLoader.loadRecoilTree(sourceParams["filename"])
+
+  #Determine how many events to sample in the sampling region
+  n_events = int(round(sourceParams["events_per_cm3_per_day"]*sampling_region["volume_cm3"]*sourceParams["run_time_days"]))
+  print(f'{sourceName}: Generating {n_events} events from {sourceParams["run_time_days"]} days')
+
+  #Sample event IDs with replacement from the events in the file
+  unique_event_ids = np.unique(data["historyNum"])
+  sampled_event_ids = np.random.choice(unique_event_ids, size=n_events, replace=True)
+
+  #Pre-sample event origins uniformly throughout the sampling region
+  if sourceParams["sampling"]=="uniform":
+    bounds_nm = sampling_region["bounds_nm"]
+    sampled_xs = np.random.uniform(bounds_nm[0][0], bounds_nm[0][1], size=n_events)
+    sampled_ys = np.random.uniform(bounds_nm[1][0], bounds_nm[1][1], size=n_events)
+    sampled_zs = np.random.uniform(bounds_nm[2][0], bounds_nm[2][1], size=n_events)
   else:
-    return None
-    
-def getRadiogenicRecoils(isotope,config):
-  #Open h5 file
-  folder = config["radiogenic_sources"]["decay_data_folder"]
-  h5File = h5py.File(os.path.join(folder,isotope+".h5"),"r")
-  isotope_params = config["radiogenic_sources"]["isotopes"][isotope]
+    #TODO
+    print("Additional sampling options not yet specified, only 'uniform' allowed")
+    import sys
+    sys.exit()
+  sampled_locs = [sampled_xs,sampled_ys,sampled_zs]
+  
+  #Ensure data is sorted by historyNum. Stable sort keeps tree order within each event, so the first recoil stays first
+  sort_indices = np.argsort(data["historyNum"], kind="stable")
+  data = {key: val[sort_indices] for key, val in data.items()}
 
-  #Calculate the sample age in seconds, for comparing with the decay times
-  sample_age_seconds = 365.25*24*3600*config["radiogenic_sources"]["sample_age_years"]
-
-  #Determine how many events to sample
-  crystal_x = config["crystal_dims_cm"][0]
-  crystal_y = config["crystal_dims_cm"][1]
-  crystal_z = config["crystal_dims_cm"][2]
-  crystal_volume = crystal_x*crystal_y*crystal_z
-  crystal_weight_g = crystal_volume*config["material_density"]
-  mass_isotope_g = crystal_weight_g * isotope_params["PPM"]/1.e6
-  nps = int(round(mass_isotope_g/isotope_params["atomic_weight_grams"]))
-
-  #Load h5 into memory
-  data = {key: h5File[key][:] for key in h5File.keys()}
-  h5File.close()
-
-  #NPS is an insanely large number. We calculate the effective number of decaying particles by applying a mask,
-  #then calculating fraction that decay and multiplung nps by that fraction
-  #Get unique event ids
-  unique_event_ids = np.unique(data["event_id"][:])
-  #Filter to only the decays that occur within sample_age. Get the unique event IDs here
-  time_mask = data["time_sec"][:] <= sample_age_seconds
-  valid_data = {key: val[time_mask] for key, val in data.items()}
-  unique_decay_ids = np.unique(valid_data["event_id"][:])
-  print(f'You are only sampling using {len(unique_decay_ids)} tracks')
-  decay_frac = len(unique_decay_ids)/float(len(unique_event_ids))
-  effective_nps = int(round(nps*decay_frac))
-  print(f'In {config["radiogenic_sources"]["sample_age_years"]} years we expect {effective_nps} decays in this sample')
-  sampled_event_ids = np.random.choice(unique_decay_ids, size=effective_nps, replace=True)
-
-  #Pre-sample NPS locations uniformlythough throughout the xtal
-  crystal_x_nm = crystal_x*1e7 #Convert cm to nm
-  crystal_y_nm = crystal_y*1e7
-  crystal_z_nm = crystal_z*1e7
-  sampled_xs = np.random.uniform(-crystal_x_nm/2., crystal_x_nm/2, size=effective_nps)
-  sampled_ys = np.random.uniform(-crystal_y_nm/2., crystal_y_nm/2, size=effective_nps)
-  sampled_zs = np.random.uniform(-crystal_z_nm/2, crystal_z_nm/2, size=effective_nps)
-
-  #Optimization--ensure valid_data is sorted by event ID, then by track_id 
-  sort_indices = np.lexsort((valid_data["track_id"], valid_data["event_id"]))
-  valid_data = {key: val[sort_indices] for key, val in valid_data.items()}
-
-  print("Generating recoils")
-  tasks = range(effective_nps)
-  with mp.Pool(processes=mp.cpu_count()-3,initializer=initRadiogenicEventSampler,initargs=(isotope,sampled_xs,sampled_ys,sampled_zs,valid_data,sampled_event_ids),) as pool:
-    results = list(tqdm.tqdm(pool.imap_unordered(radiogenicEventSampler, tasks, chunksize=10),total=effective_nps))
+  print(f"{sourceName}: Generating recoils")
+  tasks = range(n_events)
+  with mp.Pool(processes=config["nThreads"],initializer=initEventSampler,initargs=(sourceName,sampled_locs,data,sampled_event_ids),) as pool:
+    results = list(tqdm.tqdm(pool.imap_unordered(eventSampler, tasks, chunksize=10),total=n_events))
 
   events = []
   for res in results:
@@ -142,6 +102,114 @@ def getRadiogenicRecoils(isotope,config):
       events.append(res)
   return events
 
-#Need to reimplement this using our new structure
-def externalEventSamples(sourceName,sourceParams,config):
+#TODO
+def genRadiogenicRecoils(sourceName,sourceParams,config):
   return []
+
+#################
+##EVENT SAMPLER##
+#################
+def initEventSampler(sourceName,sampled_locs,data,sampled_event_ids):
+  global global_source_name,global_sampled_locs,global_recoil_data,global_sampled_event_ids
+  global_source_name = sourceName
+  global_sampled_locs = sampled_locs
+  global_recoil_data = data
+  global_sampled_event_ids = sampled_event_ids
+  
+def eventSampler(idx):
+  source_name = global_source_name
+  sampled_xs = global_sampled_locs[0]
+  sampled_ys = global_sampled_locs[1]
+  sampled_zs = global_sampled_locs[2]
+  valid_data = global_recoil_data
+  sampled_event_ids = global_sampled_event_ids
+  tracks = []
+
+  #Origin was pre-sampled uniformly throughout the sampling region
+  origin = [sampled_xs[idx], sampled_ys[idx], sampled_zs[idx]]
+
+  #Get the start and end indices for this event within valid_data
+  start = np.searchsorted(valid_data["historyNum"], sampled_event_ids[idx], side='left')
+  end = np.searchsorted(valid_data["historyNum"], sampled_event_ids[idx], side='right')
+
+  for track_idx in range(start,end):
+    #Place track at origin + its offset from the event's first recoil
+    start_point = [origin[0] + valid_data["x_nm"][track_idx] - valid_data["x_nm"][start],
+                   origin[1] + valid_data["y_nm"][track_idx] - valid_data["y_nm"][start],
+                   origin[2] + valid_data["z_nm"][track_idx] - valid_data["z_nm"][start]]
+
+    #Create track object
+    t = Track(
+        pdg=valid_data["pdgCode"][track_idx],
+        u=valid_data["u"][track_idx],
+        v=valid_data["v"][track_idx],
+        w=valid_data["w"][track_idx],
+        energy_MeV=valid_data["KE_MeV"][track_idx],
+        start_point=start_point,
+        recoil_index=valid_data["recoilIndex"][track_idx],
+        parent_recoil_index=valid_data["parentRecoilIndex"][track_idx]
+    )
+    tracks.append(t)
+
+  #Fill events, skip if tracks is empty
+  if tracks:
+    ev = Event(origin=origin, source=source_name)
+    ev.tracks = tracks
+    return ev
+  else:
+    return None
+
+#Assign globally unique event and track IDs across all sources
+def assignGlobalIDs(recoils):
+  event_id = 1
+  track_id = 1
+  for ev in recoils:
+    ev.event_id = event_id
+    event_id += 1
+    for t in ev.tracks:
+      t.track_id = track_id
+      track_id += 1
+
+#Compute the region to sample event origins in: the FOV expanded on every side by the longest track reach plus a PSF margin
+#The FOV runs from 0 to its full extent in each axis, so the pixel/frame grid starts at the FOV corner
+def getSamplingBounds(config,n_psf_sigmas=5.):
+  #Highest recoil energy for each PDG across all sources
+  max_energies_by_pdg = {}
+  for sourceParams in config["sources"].values():
+    #TODO: Radiogenic sources are not generated yet, so they don't contribute to the reach
+    if sourceParams["type"] == "radiogenic":
+      continue
+    source_max_energies = dataLoader.loadMaxEnergiesByPDG(sourceParams["filename"])
+    for pdg,energy in source_max_energies.items():
+      max_energies_by_pdg[pdg] = max(energy, max_energies_by_pdg.get(pdg, 0.))
+
+  #Longest distance any vacancy lands from its track start, computed using TRIM tracks
+  max_reach_nm = dataLoader.loadMaxTrackReach(config["trim_params"]["trim_folder"],max_energies_by_pdg,config["trim_params"]["energy_precision_frac"])
+
+  #Buffer is the reach plus a PSF margin of n_psf_sigmas of the largest PSF sigma
+  mesoSPIM_params = config["mesoSPIM_params"]
+  largest_psf_sigma_nm = max(mesoSPIM_params["psf_sigma_xy_nm"],mesoSPIM_params["psf_sigma_z_nm"])
+  psf_margin_nm = n_psf_sigmas*largest_psf_sigma_nm
+  buffer_nm = max_reach_nm + psf_margin_nm
+
+  #FOV extent. image_size_pixels is (y,x)
+  pixel_size_nm = mesoSPIM_params["pixel_size_um"]/mesoSPIM_params["magnification"]*1000.
+  fov_x_nm = mesoSPIM_params["image_size_pixels"][1]*pixel_size_nm
+  fov_y_nm = mesoSPIM_params["image_size_pixels"][0]*pixel_size_nm
+  fov_z_nm = mesoSPIM_params["num_slices_z"]*mesoSPIM_params["slice_depth_um"]*1000.
+
+  bounds_nm = [[-buffer_nm, fov_x_nm+buffer_nm],
+               [-buffer_nm, fov_y_nm+buffer_nm],
+               [-buffer_nm, fov_z_nm+buffer_nm]]
+  volume_cm3 = 1.
+  for low,high in bounds_nm:
+    volume_cm3 *= (high-low)*1e-7 #nm to cm
+
+  print(f"Sampling region: max track reach {max_reach_nm*1e-3:.1f} um, buffer {buffer_nm*1e-3:.1f} um, volume {volume_cm3:.3e} cm3")
+  return {"bounds_nm":bounds_nm,
+          "volume_cm3":volume_cm3,
+          "fov_nm":[fov_x_nm,fov_y_nm,fov_z_nm],
+          "max_reach_nm":max_reach_nm,
+          "psf_margin_nm":psf_margin_nm,
+          "buffer_nm":buffer_nm}
+
