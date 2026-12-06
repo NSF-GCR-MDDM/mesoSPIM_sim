@@ -17,14 +17,21 @@ class Event():
     self.event_id = None #Assigned globally after all sources are merged
 
 class Track():
-  def __init__(self,pdg,u,v,w,energy_MeV,start_point,recoil_index,parent_recoil_index):
+  def __init__(self,pdg,direction,energy_MeV,start_point,
+               recoil_index,damage_index,attachment_index,
+               potential_vacancy,is_interrupted,end_energy_MeV,g4_end_point):
     self.track_id = None #Assigned globally after all sources are merged
-    self.recoil_index = recoil_index
-    self.parent_recoil_index = parent_recoil_index
-    self.pdg = pdg
-    self.u = u
-    self.v = v
-    self.w = w
+    self.recoil_index = recoil_index #Independent ion in the G4 recoilTree that owns this segment, used for labels
+    self.damage_index = damage_index #Index of this segment within its G4 event
+    self.attachment_index = attachment_index #damage_index of the interrupted segment this one hangs from, -1 if none
+
+    self.potential_vacancy = potential_vacancy #A lattice site is left empty where this segment starts
+    self.is_interrupted = is_interrupted #G4 ended this segment early (in-flight reaction or decay)
+    self.end_energy_MeV = end_energy_MeV #Energy where G4 ended the segment, only meaningful if is_interrupted
+    self.g4_end_point = g4_end_point #[x,y,z], in nm, where G4 ended the segment, only meaningful if is_interrupted
+
+    self.pdg = pdg #0 for a standalone vacancy
+    self.direction = direction
     self.energy_MeV = energy_MeV
     self.start_point = start_point #[x,y,z], in nm
     self.end_point = None #[x,y,z], in nm. The PKA endpoint, set in trackSampler once the TRIM track is placed
@@ -63,8 +70,9 @@ def genRecoils(config):
 
 
 def genSourceRecoils(sourceName,sourceParams,sampling_region,config):
-  #Load recoil tree into memory
-  data = dataLoader.loadRecoilTree(sourceParams["filename"])
+  
+  #Load damage tree into memory, one row per damage segment
+  data = dataLoader.loadDamageTree(sourceParams["filename"])
 
   #Determine how many events to sample in the sampling region
   n_events = int(round(sourceParams["events_per_cm3_per_day"]*sampling_region["volume_cm3"]*sourceParams["run_time_days"]))
@@ -87,8 +95,8 @@ def genSourceRecoils(sourceName,sourceParams,sampling_region,config):
     sys.exit()
   sampled_locs = [sampled_xs,sampled_ys,sampled_zs]
   
-  #Ensure data is sorted by historyNum. Stable sort keeps tree order within each event, so the first recoil stays first
-  sort_indices = np.argsort(data["historyNum"], kind="stable")
+  #Ensure data is sorted by historyNum, then damageIndex within each event. Attached segments always come after the segment they hang from
+  sort_indices = np.lexsort((data["damageIndex"], data["historyNum"]))
   data = {key: val[sort_indices] for key, val in data.items()}
 
   print(f"{sourceName}: Generating recoils")
@@ -138,16 +146,24 @@ def eventSampler(idx):
                    origin[1] + valid_data["y_nm"][track_idx] - valid_data["y_nm"][start],
                    origin[2] + valid_data["z_nm"][track_idx] - valid_data["z_nm"][start]]
 
+    #G4 end point, placed the same way. Only meaningful for interrupted segments
+    g4_end_point = [origin[0] + valid_data["endX_nm"][track_idx] - valid_data["x_nm"][start],
+                    origin[1] + valid_data["endY_nm"][track_idx] - valid_data["y_nm"][start],
+                    origin[2] + valid_data["endZ_nm"][track_idx] - valid_data["z_nm"][start]]
+
     #Create track object
     t = Track(
         pdg=valid_data["pdgCode"][track_idx],
-        u=valid_data["u"][track_idx],
-        v=valid_data["v"][track_idx],
-        w=valid_data["w"][track_idx],
+        direction=[valid_data["u"][track_idx],valid_data["v"][track_idx],valid_data["w"][track_idx]],
         energy_MeV=valid_data["KE_MeV"][track_idx],
         start_point=start_point,
         recoil_index=valid_data["recoilIndex"][track_idx],
-        parent_recoil_index=valid_data["parentRecoilIndex"][track_idx]
+        damage_index=valid_data["damageIndex"][track_idx],
+        attachment_index=valid_data["attachmentSegmentIndex"][track_idx],
+        potential_vacancy=valid_data["potentialVacancy"][track_idx],
+        is_interrupted=valid_data["isInterrupted"][track_idx],
+        end_energy_MeV=valid_data["endKE_MeV"][track_idx],
+        g4_end_point=g4_end_point
     )
     tracks.append(t)
 

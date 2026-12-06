@@ -36,7 +36,6 @@ def getTrimIndices(path,efficiency_path,pdg,energies,energy_precision_frac):
     if trim_energies_sorted[0] > low_energy_warning_MeV and recoil_energies.min() < trim_energies_sorted[0]:
       print(f"Warning: for {pdg} recoils lowest energy is {recoil_energies.min()} MeV but tracks only found down to {trim_energies_sorted[0]} MeV!")
 
-
     #Skip recoils that failed efficiency or have no TRIM track in their energy window
     valid_energy_mask = upper_bounds > lower_bounds
     valid = keep_mask & valid_energy_mask
@@ -57,6 +56,9 @@ def getTrimTrackIDs(recoils,config):
 
   for iev,ev in enumerate(recoils):
     for itrack,track in enumerate(ev.tracks):
+      #Standalone vacancies (pdg 0) have no TRIM track, they're placed directly in trackSampler
+      if track.pdg == 0:
+        continue
       pdg_str = str(track.pdg)
       if pdg_str not in energies_to_sample:
         energies_to_sample[pdg_str] = []
@@ -79,6 +81,7 @@ def getTrimTrackIDs(recoils,config):
   #Finally store the index in the trim library in the track. Tracks with no TRIM track keep -1 and are handled in trackSampler
   for iev,ev in enumerate(recoils):
     for itrack,track in enumerate(ev.tracks):
+      if track.pdg == 0:
+        track.trim_index = -1
+        continue
       list_idx = lookup_dict[(iev,itrack)]
-      track.trim_index = trim_indices[str(track.pdg)][list_idx]
-      

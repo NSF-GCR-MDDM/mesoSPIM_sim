@@ -41,13 +41,13 @@ def loadEfficiencyCurve(filename):
     efficiencies = eff[:,1]
   return energies_MeV, efficiencies
 
-#Load only pdgCode and energy from a G4 recoilTree, and return the highest recoil energy (MeV) for each PDG code
+#Load only pdgCode and energy from a G4 damageTree, and return the highest damage segment energy (MeV) for each PDG code
 def loadMaxEnergiesByPDG(filename):
   with up.open(filename) as f:
-    arrs = f["recoilTree"].arrays(["pdgCode","energy"], library="ak")
-  pdgs = ak.to_numpy(ak.flatten(arrs["pdgCode"]))
-  energies_MeV = ak.to_numpy(ak.flatten(arrs["energy"]))
-
+    arrs = f["damageTree"].arrays(["pdgCode","energy"], library="np")
+  pdgs = arrs["pdgCode"]
+  energies_MeV = arrs["energy"]
+  
   max_energies = {}
   for pdg in np.unique(pdgs):
     max_energies[int(pdg)] = energies_MeV[pdgs == pdg].max()
@@ -73,3 +73,37 @@ def loadMaxTrackReach(trim_folder,max_energies_by_pdg,energy_precision_frac):
         reach_nm = np.sqrt(xs**2 + f["ys_nm"][idx]**2 + f["zs_nm"][idx]**2).max()
         max_reach_nm = max(max_reach_nm, reach_nm)
   return max_reach_nm
+
+#Load a G4 damageTree (one row per damage segment) into flat per-segment numpy arrays, converted to internal units
+#endEnergy and endX/Y/Z are only meaningful where isInterrupted is 1. pdgCode 0 rows are standalone vacancies
+def loadDamageTree(filename):
+  with up.open(filename) as f:
+    arrs = f["damageTree"].arrays(["historyNum","damageIndex","recoilIndex","pdgCode","energy","endEnergy",
+                                   "x","y","z","u","v","w","time","potentialVacancy","targetZ","targetA",
+                                   "attachmentSegmentIndex","isInterrupted","endX","endY","endZ"], library="np")
+
+  data = {}
+  data["historyNum"] = arrs["historyNum"]
+  data["damageIndex"] = arrs["damageIndex"]
+  data["recoilIndex"] = arrs["recoilIndex"]
+  data["pdgCode"] = arrs["pdgCode"]
+  data["KE_MeV"] = arrs["energy"]
+  data["endKE_MeV"] = arrs["endEnergy"]
+  data["x_nm"] = arrs["x"]*1e6 #mm to nm
+  data["y_nm"] = arrs["y"]*1e6 #mm to nm
+  data["z_nm"] = arrs["z"]*1e6 #mm to nm
+  data["u"] = arrs["u"]
+  data["v"] = arrs["v"]
+  data["w"] = arrs["w"]
+  data["time_sec"] = arrs["time"]*1e-9 #ns to s
+  data["potentialVacancy"] = arrs["potentialVacancy"]
+  data["targetZ"] = arrs["targetZ"]
+  data["targetA"] = arrs["targetA"]
+  data["attachmentSegmentIndex"] = arrs["attachmentSegmentIndex"]
+  data["isInterrupted"] = arrs["isInterrupted"]
+  data["endX_nm"] = arrs["endX"]*1e6 #mm to nm
+  data["endY_nm"] = arrs["endY"]*1e6 #mm to nm
+  data["endZ_nm"] = arrs["endZ"]*1e6 #mm to nm
+
+  print(f"Loaded {filename}")
+  return data
