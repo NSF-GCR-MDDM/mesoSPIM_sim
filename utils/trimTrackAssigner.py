@@ -30,12 +30,11 @@ def getTrimIndices(path,efficiency_path,pdg,energies,energy_precision_frac):
     if recoil_energies.max() > trim_energies_sorted[-1]:
       print(f"Warning: for {pdg} recoils highest energy is {recoil_energies.max()} MeV but tracks only found up to {trim_energies_sorted[-1]} MeV!")
 
-    #Warn if any recoils are below the lowest energy TRIM track, but only if the library starts above 1 keV.
-    #Libraries starting at tens of eV miss only recoils the efficiency curves already remove
-    low_energy_warning_MeV = 0.001
-    if trim_energies_sorted[0] > low_energy_warning_MeV and recoil_energies.min() < trim_energies_sorted[0]:
-      print(f"Warning: for {pdg} recoils lowest energy is {recoil_energies.min()} MeV but tracks only found down to {trim_energies_sorted[0]} MeV!")
-
+    #Warn if any recoils passed the efficiency cut but are below the lowest energy TRIM track, since they silently get no track
+    below_library = keep_mask & (recoil_energies < trim_energies_sorted[0])
+    if np.any(below_library):
+      print(f"Warning: for {pdg}, {np.sum(below_library)} recoils passed efficiency but are below the lowest TRIM track ({trim_energies_sorted[0]*1e6:.1f} eV)!")
+      
     #Skip recoils that failed efficiency or have no TRIM track in their energy window
     valid_energy_mask = upper_bounds > lower_bounds
     valid = keep_mask & valid_energy_mask
@@ -85,3 +84,4 @@ def getTrimTrackIDs(recoils,config):
         track.trim_index = -1
         continue
       list_idx = lookup_dict[(iev,itrack)]
+      track.trim_index = trim_indices[str(track.pdg)][list_idx]

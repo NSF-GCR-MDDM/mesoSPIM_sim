@@ -88,9 +88,7 @@ def initTrackSampler(trim_paths,vacancy_grid_size_nm,keep_bounds_nm):
 ##MULTITHREADED TRACK SAMPLER##
 ###############################
 def trackSampler(recoil):
-  #Look up tracks by their index within the G4 event, so children can find their parent
-  track_indices_dict = {t.recoil_index: t for t in recoil.tracks}
-
+  
   #Vacancy coords for this event, along with track ID and # of vacancies
   #If we apply a non-zero vacancy_grid_size_nm in our config, we group vacancies into bins of the quoted size
   event_xs, event_ys, event_zs, event_nVacs, event_track_ids = [], [], [], [], []
@@ -100,10 +98,6 @@ def trackSampler(recoil):
   for track in recoil.tracks:
     #Get index in the trim file
     trim_idx = track.trim_index
-
-    #Children start at their parent's end point. Tracks without a recorded parent keep the start point set at sampling
-    if track.parent_recoil_index >= 0:
-      track.start_point = track_indices_dict[track.parent_recoil_index].end_point
 
     #Tracks with no TRIM track produce no vacancies and don't move, so their end point is their start point
     if trim_idx < 0:
@@ -115,14 +109,16 @@ def trackSampler(recoil):
 
     #Get vacancy clouds
     xs,ys,zs = trim_file["xs_nm"][trim_idx],trim_file["ys_nm"][trim_idx],trim_file["zs_nm"][trim_idx]
-    end_x = np.array([trim_file["pka_endpoint_x_nm"][trim_idx]],dtype=np.float32)
-    end_y = np.array([trim_file["pka_endpoint_y_nm"][trim_idx]],dtype=np.float32)
-    end_z = np.array([trim_file["pka_endpoint_z_nm"][trim_idx]],dtype=np.float32)
+    #PKA endpoint is the last PKA collision in the library entry
+    end_x = np.array([trim_file["pka_xs_nm"][trim_idx][-1]],dtype=np.float32)
+    end_y = np.array([trim_file["pka_ys_nm"][trim_idx][-1]],dtype=np.float32)
+    end_z = np.array([trim_file["pka_zs_nm"][trim_idx][-1]],dtype=np.float32)
+
     nVacs = trim_file["nVacs"][trim_idx]
 
     #Rotate vacancy clounds so pointed in target direction from default TRIM +1,0,0 direction
-    rotated_xs, rotated_ys, rotated_zs = getRotatedCoords(xs,ys,zs,track.u,track.v,track.w)
-    rotated_end_x,rotated_end_y,rotated_end_z = getRotatedCoords(end_x,end_y,end_z,track.u,track.v,track.w)
+    rotated_xs, rotated_ys, rotated_zs = getRotatedCoords(xs,ys,zs,track.direction[0],track.direction[1],track.direction[2])
+    rotated_end_x,rotated_end_y,rotated_end_z = getRotatedCoords(end_x,end_y,end_z,track.direction[0],track.direction[1],track.direction[2])
 
     #Offset vacancy clouds so starts at track.start_point instead of (0,0,0)
     offset_xs = rotated_xs + track.start_point[0]
