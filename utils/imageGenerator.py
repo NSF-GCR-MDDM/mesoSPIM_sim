@@ -78,7 +78,7 @@ def generateMesoSPIMImages(vacancies,config,n_sigma=4.):
     
     images[f] = frameToADC(frame, mesoSPIM_params)
   
-    return images
+  return images
 
 #Write the frame stack in the same layout as mesoSPIM data files, so main_analysis.py can read it:
 #"data" is (nFrames, Ny, Nx), and the "image_metadata" group has one entry per frame in each dataset.
@@ -88,7 +88,7 @@ def writeMesoSPIMImages(images,config,filename):
   nFrames, Ny, Nx = images.shape
   pixel_size_um = mesoSPIM_params["pixel_size_um"]/mesoSPIM_params["magnification"]
   slice_depth_um = mesoSPIM_params["slice_depth_um"]
-  
+
   #Frames are already camera counts (uint16), converted per frame in generateMesoSPIMImages
   data = images
 
