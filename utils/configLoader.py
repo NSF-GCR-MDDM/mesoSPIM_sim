@@ -103,6 +103,38 @@ def loadConfig(filename):
   if not (0 < data["trim_params"]["energy_precision_frac"] < 1):
     print(f"Error! energy_precision_frac must be between 0 and 1, you put {data['trim_params']['energy_precision_frac']}")
     sys.exit(1)
+  if not (0 < data["trim_params"]["energy_precision_frac"] < 1):
+    print(f"Error! energy_precision_frac must be between 0 and 1, you put {data['trim_params']['energy_precision_frac']}")
+    sys.exit(1)
+
+  ################################
+  ##Validate color centers block##
+  ################################
+  #Optional. Without it every vacancy counts with weight 1 (e.g. TEM-like, or to compare against aggregation)
+  if "color_centers" not in data:
+    print("No 'color_centers' block, all vacancies are counted")
+  else:
+    cc_block = data["color_centers"]
+    for key in ["aggregation_radius_nm","visible_patterns"]:
+      if key not in cc_block:
+        print(f"Error! 'color_centers' block missing required '{key}' argument")
+        sys.exit(1)
+    if cc_block["aggregation_radius_nm"] <= 0:
+      print(f"Error! aggregation_radius_nm must be > 0, you put {cc_block['aggregation_radius_nm']}")
+      sys.exit(1)
+    if len(cc_block["visible_patterns"]) == 0:
+      print("Error! visible_patterns is empty, need at least one pattern")
+      sys.exit(1)
+    #Patterns are lists of vacancy Z, as stored in the TRIM library. Each pattern is sorted for matching
+    for i, pattern in enumerate(cc_block["visible_patterns"]):
+      if len(pattern) == 0:
+        print("Error! visible_patterns contains an empty pattern")
+        sys.exit(1)
+      for Z in pattern:
+        if not isinstance(Z, int) or Z < 1:
+          print(f"Error! visible_patterns entries must be integer Z >= 1, you put {Z}")
+          sys.exit(1)
+      cc_block["visible_patterns"][i] = sorted(pattern)
 
   ################################
   ##Validate mesoSPIM parameters##
