@@ -27,7 +27,7 @@ if __name__ == "__main__":
 
   #Weight per event so the diagnostic histograms are per cm3 per day: each source covers the sampling volume for its run time
   source_weights = {name: 1./(sampling_region["volume_cm3"]*params["run_time_days"]) for name,params in config["sources"].items()}
-  plotHistUtils.plotOwnerEnergies(recoils,source_weights,os.path.join(plotFolder,"ion_energies.png"))
+  #plotHistUtils.plotOwnerEnergies(recoils,source_weights,os.path.join(plotFolder,"ion_energies.png"))
 
   #########################################################
   ##Assign unique TRIM track indices to each recoil track##
@@ -39,43 +39,32 @@ if __name__ == "__main__":
 
   ################################################################################
   ##Sample TRIM tracks to generate list of vacancy coords, nVacancies, track IDs##
-  ################################################################################
+  ################################################################################  
   vacancies, truth = trackGenerator.getTracks(recoils, sampling_region, config)
-  #TEST: find vacancies far outside any physical position
-  far = np.max(np.abs(np.stack([vacancies["xs_nm"], vacancies["ys_nm"], vacancies["zs_nm"]], axis=1)), axis=1) > 1e8 #100 mm
-  print("Unbinned z range (um):", vacancies["zs_nm"].min()*1e-3, vacancies["zs_nm"].max()*1e-3)
-  print("Vacancies beyond 100 mm:", np.sum(far))
-  bad_ids = np.unique(vacancies["track_ids"][far])
-  for tid in bad_ids:
-    i = np.searchsorted(truth["track_ids"], tid)
-    print(f"  track {tid}: event {truth['event_ids'][i]}, pdg {truth['pdgs'][i]}, E {truth['energies_MeV'][i]:.4g} MeV, start {truth['start_points_nm'][i]}, nVacs far {np.sum(vacancies['track_ids'][far]==tid)}")
-  for ev in recoils:
-    if ev.event_id in set(truth["event_ids"][np.searchsorted(truth["track_ids"], bad_ids)]):
-      for t in ev.tracks:
-        print(f"    event {ev.event_id} dmg {t.damage_index} pdg {t.pdg} E {t.energy_MeV:.4g} attach {t.attachment_index} interrupted {t.is_interrupted} endE {t.end_energy_MeV:.4g} trim {t.trim_index}")
-
-  #TEST color centers
-  centers = trackGenerator.formColorCenters(vacancies, config)
-  print("Tracks with >=1 center:", len(np.unique(centers["track_ids"])), "of", len(truth["track_ids"]))
-
-  print("Vacancy Z counts:", dict(zip(*np.unique(vacancies["Zs"], return_counts=True))))
-
   #Diagnostic histograms, saved to the current folder. They use every vacancy, ignoring the FOV
-  plotHistUtils.plotVacanciesPerOwner(vacancies,truth,source_weights,os.path.join(plotFolder,"vacancies_per_ion.png"))
-  plotHistUtils.plotOwnerProfiles(vacancies,truth,source_weights,os.path.join(plotFolder,"ion_profiles_per_ion.png"),os.path.join(plotFolder,"ion_profiles_rate.png"))
+  #plotHistUtils.plotVacanciesPerOwner(vacancies,truth,source_weights,os.path.join(plotFolder,"vacancies_per_ion.png"))
+  #plotHistUtils.plotOwnerProfiles(vacancies,truth,source_weights,os.path.join(plotFolder,"ion_profiles_per_ion.png"),os.path.join(plotFolder,"ion_profiles_rate.png"))
 
-  #Bin onto the vacancy grid for the PSF step
-  vacancies = trackGenerator.binVacancies(vacancies,sampling_region,config)
+  #Aggregate vacancies into color centers, then drop the vacancies
+  centers = trackGenerator.formColorCenters(vacancies,config)
+  del vacancies
+  plotHistUtils.plotVacanciesPerOwner(centers,truth,source_weights,os.path.join(plotFolder,"centers_per_ion.png"),weight_key="nCenters",label="Color centers")
+  plotHistUtils.plotOwnerProfiles(centers,truth,source_weights,os.path.join(plotFolder,"center_profiles_per_ion.png"),os.path.join(plotFolder,"center_profiles_rate.png"),weight_key="nCenters",label="Color centers")
 
-  print(f"{len(recoils)} events, {len(vacancies['xs_nm'])} vacancy entries, {len(truth['track_ids'])} tracks with vacancies")
-  
-  print(f"z range of entries: {vacancies['zs_nm'].min()*1e-3:.1f} to {vacancies['zs_nm'].max()*1e3:.1f} um")
+
+
+  #Bin onto the vacancy grid for the PSF step, then drop the unbinned centers
+  binned_centers = trackGenerator.binCenters(centers,sampling_region,config)
+  del centers
+
+  print(f"{len(recoils)} events, {len(binned_centers['xs_nm'])} binned center entries, {len(truth['track_ids'])} tracks with vacancies")
+  print(f"z range of entries: {binned_centers['zs_nm'].min()*1e-3:.1f} to {binned_centers['zs_nm'].max()*1e-3:.1f} um")
   print("Tracks with vacancies by PDG:", dict(zip(*np.unique(truth["pdgs"], return_counts=True))))
 
   ##################################
   ##Generate the mesoSPIM frames##
   ##################################
-  images = imageGenerator.generateMesoSPIMImages(vacancies,config)
+  images = imageGenerator.generateMesoSPIMImages(binned_centers,config)
   print(f"Generated {images.shape[0]} frames of {images.shape[1]}x{images.shape[2]} pixels")
   
   imageGenerator.writeMesoSPIMImages(images,config,config["output_filename"])

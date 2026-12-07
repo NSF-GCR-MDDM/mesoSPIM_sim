@@ -11,9 +11,6 @@ from scipy.sparse.csgraph import connected_components
 #Globals that will be set within each worker
 global_trim_file_handles = {}
 
-global_vacancy_grid_size_nm = None
-global_keep_bounds_nm = None
-
 #################
 ##TRACK ROTATOR##
 #################
@@ -89,9 +86,7 @@ def initTrackSampler(trim_paths):
 ##MULTITHREADED TRACK SAMPLER##
 ###############################
 def trackSampler(recoil):
-  
-  #Vacancy coords for this event, along with track ID and # of vacancies
-  #If we apply a non-zero vacancy_grid_size_nm in our config, we group vacancies into bins of the quoted size
+  #Vacancy coords for this event, along with Z, track ID and # of vacancies
   event_xs, event_ys, event_zs, event_Zs, event_nVacs, event_track_ids = [], [], [], [], [], []
   truth_rows = []
 
@@ -247,7 +242,7 @@ def getTracks(recoils,sampling_region,config):
     print("Warning: no vacancies produced")
     return None, None
 
-  #Flatten, then sort by z and then track ID, so each frame's entries are contiguous and each track is grouped within them
+  #Flatten
   vacancies = {key: np.concatenate([v[key] for v in vacancy_list]) for key in vacancy_list[0].keys()}
 
   #Truth arrays, one entry per track that kept at least one vacancy, sorted by track ID for lookups
@@ -268,20 +263,20 @@ def getTracks(recoils,sampling_region,config):
   print(f"{len(vacancies['xs_nm'])} vacancies from {len(truth['track_ids'])} tracks")
   return vacancies, truth
 
-#Bin vacancies onto the vacancy grid (origin at the FOV corner) separately for each track, summing nVacs per voxel. Positions become voxel centers
+#Bin color centers onto the vacancy grid (origin at the FOV corner) separately for each track, summing nCenters per voxel. Positions become voxel centers
 #A grid size of 0 keeps exact positions. Flags entries within the FOV plus the PSF margin, and sorts by z then track ID
 #so each frame's entries are contiguous and each track is grouped within them
-def binVacancies(vacancies,sampling_region,config,apply_keep_bounds=True):
-  xs, ys, zs = vacancies["xs_nm"], vacancies["ys_nm"], vacancies["zs_nm"]
-  nVacs, track_ids = vacancies["nVacs"], vacancies["track_ids"]
+def binCenters(centers,sampling_region,config,apply_keep_bounds=True):
+  xs, ys, zs = centers["xs_nm"], centers["ys_nm"], centers["zs_nm"]
+  nCenters, track_ids = centers["nCenters"], centers["track_ids"]
 
   #Key on track ID as well as voxel, so tracks sharing a voxel stay separate entries and keep their labels
   grid_nm = config["vacancy_grid_size_nm"]
   if grid_nm > 0 and len(xs) > 0:
     voxels = np.floor(np.stack([xs, ys, zs], axis=1)/grid_nm).astype(np.int64)
     keys = np.concatenate([track_ids[:,None], voxels], axis=1)
-    unique_keys, inverse = np.unique(keys, axis=0, return_inverse=True)
-    nVacs = np.bincount(inverse.ravel(), weights=nVacs)
+    unique_keys, inverse = np.unique(keys, axis=0, return_inverse=True)    
+    nCenters = np.bincount(inverse.ravel(), weights=nCenters)
     track_ids = unique_keys[:,0]
     xs = (unique_keys[:,1] + 0.5)*grid_nm
     ys = (unique_keys[:,2] + 0.5)*grid_nm
@@ -298,7 +293,7 @@ def binVacancies(vacancies,sampling_region,config,apply_keep_bounds=True):
   binned = {"xs_nm": xs.astype(np.float32),
             "ys_nm": ys.astype(np.float32),
             "zs_nm": zs.astype(np.float32),
-            "nVacs": nVacs.astype(np.float32),
+            "nCenters": nCenters.astype(np.float32),
             "in_bounds": in_bounds,
             "track_ids": track_ids.astype(np.int64)}
   sort_indices = np.lexsort((binned["track_ids"], binned["zs_nm"]))

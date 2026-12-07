@@ -51,41 +51,34 @@ def generateMesoSPIMImages(vacancies,config,n_sigma=4.):
   sigma_z_nm = mesoSPIM_params["psf_sigma_z_nm"]
   nFrames = mesoSPIM_params["num_slices_z"]
 
-  #Vacancies within the FOV plus the PSF margin. getTracks sorts by z, and masking keeps that order
+  #Centers within the FOV plus the PSF margin. binCenters sorts by z, and masking keeps that order
   in_bounds = vacancies["in_bounds"]
   xs = vacancies["xs_nm"][in_bounds]
   ys = vacancies["ys_nm"][in_bounds]
   zs = vacancies["zs_nm"][in_bounds]
-  nVacs = vacancies["nVacs"][in_bounds]
+  nCenters = vacancies["nCenters"][in_bounds]
 
-  images = np.zeros((nFrames, Ny, Nx), dtype=np.float32)
+  images = np.zeros((nFrames, Ny, Nx), dtype=np.uint16)
   for f in range(nFrames):
     z_frame_nm = (f + 0.5)*slice_depth_nm
 
     if mesoSPIM_params["enable_psf_blur"]:
       #Only vacancies within n_sigma of the focal plane can contribute. z is sorted, so this is a slice
       lo = np.searchsorted(zs, z_frame_nm - n_sigma*sigma_z_nm, side="left")
-      hi = np.searchsorted(zs, z_frame_nm + n_sigma*sigma_z_nm, side="right")
-      images[f] = apply_analytic_psf(xs[lo:hi], ys[lo:hi], zs[lo:hi], nVacs[lo:hi], Nx, Ny, pixel_size_nm,
-                                     z_frame_nm, sigma_xy_nm, sigma_z_nm, n_sigma)
+      hi = np.searchsorted(zs, z_frame_nm + n_sigma*sigma_z_nm, side="right")            
+      frame = apply_analytic_psf(xs[lo:hi], ys[lo:hi], zs[lo:hi], nCenters[lo:hi], Nx, Ny, pixel_size_nm,
+                              z_frame_nm, sigma_xy_nm, sigma_z_nm, n_sigma    )
+      
     else:
       #No PSF: each vacancy goes into the pixel it sits in, in the frame whose step it falls in
       lo = np.searchsorted(zs, f*slice_depth_nm, side="left")
       hi = np.searchsorted(zs, (f + 1)*slice_depth_nm, side="left")
-      images[f], _, _ = np.histogram2d(ys[lo:hi], xs[lo:hi], bins=[Ny, Nx],
-                                       range=[[0., Ny*pixel_size_nm], [0., Nx*pixel_size_nm]], weights=nVacs[lo:hi])
-
-  #Vacancies to detected counts
-  images *= mesoSPIM_params["detected_photons_per_CC"]
-
-  #Add noise if requested
-  if mesoSPIM_params["enable_readout_noise"]:
-    images += np.random.normal(loc=0.0, scale=mesoSPIM_params["readout_noise"], size=images.shape)
-
-  if mesoSPIM_params["enable_dark_current"]:
-    images += np.random.poisson(lam=mesoSPIM_params["dark_current"]*mesoSPIM_params["exposure_time_sec"], size=images.shape)
-
-  return images
+      frame, _, _ = np.histogram2d(ys[lo:hi], xs[lo:hi], bins=[Ny, Nx],
+                              range=[[0., Ny*pixel_size_nm], [0., Nx*pixel_size_nm]], weights=nCenters[lo:hi])
+    
+    images[f] = frameToADC(frame, mesoSPIM_params)
+  
+    return images
 
 #Write the frame stack in the same layout as mesoSPIM data files, so main_analysis.py can read it:
 #"data" is (nFrames, Ny, Nx), and the "image_metadata" group has one entry per frame in each dataset.
@@ -95,9 +88,9 @@ def writeMesoSPIMImages(images,config,filename):
   nFrames, Ny, Nx = images.shape
   pixel_size_um = mesoSPIM_params["pixel_size_um"]/mesoSPIM_params["magnification"]
   slice_depth_um = mesoSPIM_params["slice_depth_um"]
-
-  #Camera counts: round, clip to the camera's range, and store as unsigned 16-bit like real frames
-  data = np.clip(np.rint(images), 0, mesoSPIM_params["pixel_bit_depth"]).astype(np.uint16)
+  
+  #Frames are already camera counts (uint16), converted per frame in generateMesoSPIMImages
+  data = images
 
   #Every frame shares the FOV center in x and y. Frame f is focused at z = (f+0.5)*slice_depth, as in generateMesoSPIMImages
   frame_xs_um = np.full(nFrames, Nx*pixel_size_um/2.)
@@ -114,3 +107,18 @@ def writeMesoSPIMImages(images,config,filename):
     metadata.create_dataset("pixelsize_y", data=np.full(nFrames, pixel_size_um))
     metadata.create_dataset("zoom", data=np.array([mesoSPIM_params["lens"]]*nFrames, dtype=h5py.string_dtype()))
   print(f"Wrote {nFrames} frames to {filename}")
+
+#One frame of expected centers per pixel to camera ADC: photoelectrons plus dark current and background electrons,
+#Poisson shot noise, gain, readout noise and offset, then rounded and clipped to the camera's range like real frames
+def frameToADC(frame,mesoSPIM_params):
+  electrons = frame*mesoSPIM_params["detected_photons_per_CC"]
+  if mesoSPIM_params["enable_dark_current"]:
+    electrons += mesoSPIM_params["dark_current"]*mesoSPIM_params["exposure_time_sec"]
+  electrons += mesoSPIM_params["background_e_per_pixel"]
+  if mesoSPIM_params["enable_shot_noise"]:
+    electrons = np.random.poisson(electrons).astype(np.float32)
+  adc = electrons*mesoSPIM_params["gain_adc_per_e"]
+  if mesoSPIM_params["enable_readout_noise"]:
+    adc += np.random.normal(loc=0.0, scale=mesoSPIM_params["readout_noise"], size=adc.shape).astype(np.float32)
+  adc += mesoSPIM_params["camera_offset_adc"]
+  return np.clip(np.rint(adc), 0, mesoSPIM_params["pixel_bit_depth"]).astype(np.uint16)

@@ -142,7 +142,9 @@ def loadConfig(filename):
     
   mesoSPIM_block = data["mesoSPIM_params"]
   required_keys = ["camera","lens","emission_wavelength_nm","excitation_wavelength_nm","slice_depth_um","num_slices_z",
-                   "enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","detected_photons_per_CC"]
+                   "enable_psf_blur","enable_dark_current","enable_readout_noise","exposure_time_sec","detected_photons_per_CC",
+                   "camera_offset_adc","enable_shot_noise","gain_adc_per_e","background_e_per_pixel"]
+  
   for key in required_keys:
     if key not in mesoSPIM_block:
       print(f"Error! Config block 'mesoSPIM_params' missing required key: '{key}'")
