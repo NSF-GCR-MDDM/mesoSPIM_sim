@@ -219,6 +219,7 @@ def trackSampler(recoil):
       event_ys.append(kept_ys)
       event_zs.append(kept_zs)
       event_nVacs.append(kept_nVacs)
+      event_in_bounds.append(kept_in_bounds)
       event_track_ids.append(np.full(len(kept_xs), track.track_id, dtype=np.int64))
       truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV,track.start_point, track.direction,
                          track.recoil_index, track.owner_pdg, track.owner_energy_MeV, track.owner_start_point, track.owner_direction))

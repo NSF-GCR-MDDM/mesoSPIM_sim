@@ -14,14 +14,19 @@ if __name__ == "__main__":
   config = configLoader.loadConfig(configFilename)
   print("Loaded config!")
 
+  #Diagnostic plots go in plots/<config name>/ in the current folder, so different configs don't overwrite each other
+  configName = os.path.splitext(os.path.basename(configFilename))[0]
+  plotFolder = os.path.join("plots", configName)
+  os.makedirs(plotFolder, exist_ok=True)
+
   ##############################################################
   ##Generate our expected particle recoils based on simulation##
   ##############################################################
   #Get list of tracks to generate
   recoils, sampling_region = recoilGenerator.genRecoils(config)
 
-  #Diagnostic histogram of the owning ions' energies, saved to the current folder
-  plotHistUtils.plotOwnerEnergies(recoils,"ion_energies.png")
+  plotHistUtils.plotOwnerEnergies(recoils,os.path.join(plotFolder,"ion_energies.png"))
+
   #########################################################
   ##Assign unique TRIM track indices to each recoil track##
   #########################################################
@@ -29,16 +34,15 @@ if __name__ == "__main__":
   import collections
   print(collections.Counter((int(t.pdg), bool(t.trim_index >= 0)) for ev in recoils for t in ev.tracks))
   print("distinct 7Li energies:", np.unique([t.energy_MeV for ev in recoils for t in ev.tracks if t.pdg == 1000030070]))
+
   ################################################################################
   ##Sample TRIM tracks to generate list of vacancy coords, nVacancies, track IDs##
   ################################################################################
   vacancies, truth = trackGenerator.getTracks(recoils, sampling_region, config)
   #Diagnostic histograms, saved to the current folder. They use every vacancy, ignoring the FOV
-  plotHistUtils.plotVacanciesPerOwner(vacancies,truth,"vacancies_per_ion.png")
-  plotHistUtils.plotOwnerProfiles(vacancies,truth,"ion_profiles.png")
-
-  #TODO: If we wanted here we could make some 1D hists of recoil spectra here
-
+  plotHistUtils.plotVacanciesPerOwner(vacancies,truth,os.path.join(plotFolder,"vacancies_per_ion.png"))
+  plotHistUtils.plotOwnerProfiles(vacancies,truth,source_weights,os.path.join(plotFolder,"ion_profiles_per_ion.png"),os.path.join(plotFolder,"ion_profiles_rate.png"))
+  
   print(f"{len(recoils)} events, {len(vacancies['xs_nm'])} vacancy entries, {len(truth['track_ids'])} tracks with vacancies")
   print(f"z range of entries: {vacancies['zs_nm'].min()*1e-3:.1f} to {vacancies['zs_nm'].max()*1e-3:.1f} um")
   print("Tracks with vacancies by PDG:", dict(zip(*np.unique(truth["pdgs"], return_counts=True))))
