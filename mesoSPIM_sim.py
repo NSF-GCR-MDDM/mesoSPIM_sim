@@ -25,7 +25,9 @@ if __name__ == "__main__":
   #Get list of tracks to generate
   recoils, sampling_region = recoilGenerator.genRecoils(config)
 
-  plotHistUtils.plotOwnerEnergies(recoils,os.path.join(plotFolder,"ion_energies.png"))
+  #Weight per event so the diagnostic histograms are per cm3 per day: each source covers the sampling volume for its run time
+  source_weights = {name: 1./(sampling_region["volume_cm3"]*params["run_time_days"]) for name,params in config["sources"].items()}
+  plotHistUtils.plotOwnerEnergies(recoils,source_weights,os.path.join(plotFolder,"ion_energies.png"))
 
   #########################################################
   ##Assign unique TRIM track indices to each recoil track##
@@ -40,9 +42,17 @@ if __name__ == "__main__":
   ################################################################################
   vacancies, truth = trackGenerator.getTracks(recoils, sampling_region, config)
   #Diagnostic histograms, saved to the current folder. They use every vacancy, ignoring the FOV
-  plotHistUtils.plotVacanciesPerOwner(vacancies,truth,os.path.join(plotFolder,"vacancies_per_ion.png"))
+  plotHistUtils.plotVacanciesPerOwner(vacancies,truth,source_weights,os.path.join(plotFolder,"vacancies_per_ion.png"))
   plotHistUtils.plotOwnerProfiles(vacancies,truth,source_weights,os.path.join(plotFolder,"ion_profiles_per_ion.png"),os.path.join(plotFolder,"ion_profiles_rate.png"))
   
   print(f"{len(recoils)} events, {len(vacancies['xs_nm'])} vacancy entries, {len(truth['track_ids'])} tracks with vacancies")
   print(f"z range of entries: {vacancies['zs_nm'].min()*1e-3:.1f} to {vacancies['zs_nm'].max()*1e-3:.1f} um")
   print("Tracks with vacancies by PDG:", dict(zip(*np.unique(truth["pdgs"], return_counts=True))))
+
+  ##################################
+  ##Generate the mesoSPIM frames##
+  ##################################
+  images = imageGenerator.generateMesoSPIMImages(vacancies,config)
+  print(f"Generated {images.shape[0]} frames of {images.shape[1]}x{images.shape[2]} pixels")
+  
+  imageGenerator.writeMesoSPIMImages(images,config,config["output_filename"])

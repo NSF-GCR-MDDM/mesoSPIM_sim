@@ -185,7 +185,7 @@ def trackSampler(recoil):
     #A lattice site is left empty where this segment starts (an atom knocked out, or destroyed in a reaction).
     #TRIM tracks begin with the PKA already moving, so this vacancy isn't in them and is added here
     #TODO: decide whether knocked-out host atoms that fail the efficiency cut should still leave a vacancy
-    if track.potential_vacancy:
+    if track.potential_vacancy and (trim_idx >= 0 or track.pdg == 0):
       offset_xs = np.append(offset_xs, np.float32(track.start_point[0]))
       offset_ys = np.append(offset_ys, np.float32(track.start_point[1]))
       offset_zs = np.append(offset_zs, np.float32(track.start_point[2]))

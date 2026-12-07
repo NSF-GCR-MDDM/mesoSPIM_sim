@@ -9,7 +9,8 @@ import matplotlib.pyplot as plt
 
 #Names for common species. Anything else is labeled by its PDG code
 pdg_names = {2212:"p", 1000010020:"d", 1000010030:"t", 1000020040:"alpha",
-             1000030060:"6Li", 1000030070:"7Li", 1000090190:"19F"}
+             1000030060:"6Li", 1000030070:"7Li", 1000090190:"19F",
+             1000090200:"20F"}
 
 def getName(pdg):
   return pdg_names.get(int(pdg), str(int(pdg)))
@@ -53,6 +54,7 @@ def plotOwnerEnergies(recoils,source_weights,filename):
   #Set the y range explicitly. A spectrum that is all one value (e.g. capture products) otherwise collapses the log axis
   ax.set_ylim(ymin/2., 2.*ymax)
   ax.set_xlabel("Ion energy (MeV)")
+  ax.set_xlim(left=0)
   ax.set_ylabel("Ions / 10 keV / cm$^3$ / day")
   ax.legend()
   fig.savefig(filename, dpi=150)
@@ -119,7 +121,9 @@ def plotOwnerProfiles(vacancies,truth,source_weights,filename_per_ion,filename_r
   fig_rate, ax_rate = plt.subplots()
   for name, mask, color in groups:
     nIons = len(np.unique(np.stack([event_ids[mask], owner_indices[mask]], axis=1), axis=0))
-    ax_ion.hist(along_um[mask], bins=bins, weights=vacancies["nVacs"][mask]/nIons/binWidth_um, histtype="step", color=color, label=name)
+    #The per-ion average only makes sense for a single species, so the total goes on the rate plot only
+    if name != "Total":
+      ax_ion.hist(along_um[mask], bins=bins, weights=vacancies["nVacs"][mask]/nIons/binWidth_um, histtype="step", color=color, label=name)
     ax_rate.hist(along_um[mask], bins=bins, weights=vacancies["nVacs"][mask]*vac_weights[mask]/binWidth_um, histtype="step", color=color, label=name)
 
   for ax in (ax_ion, ax_rate):
