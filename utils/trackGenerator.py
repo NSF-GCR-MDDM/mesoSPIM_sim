@@ -94,42 +94,102 @@ def trackSampler(recoil):
   event_xs, event_ys, event_zs, event_nVacs, event_track_ids = [], [], [], [], []
   truth_rows = []
 
-  #Step through the tracks. Parents always come before their children
+  #Look up tracks by damage_index, so attached tracks can find the track they hang from
+  tracks_by_damage_index = {t.damage_index: t for t in recoil.tracks}
+
+  #Step through the tracks in damage_index order. A track always comes after the track it is attached to
   for track in recoil.tracks:
     #Get index in the trim file
     trim_idx = track.trim_index
 
-    #Tracks with no TRIM track produce no vacancies and don't move, so their end point is their start point
+    #Attached tracks move with the end of the track they hang from: shift by where TRIM ended that track relative to G4
+    if track.attachment_index >= 0:
+      shift = tracks_by_damage_index[track.attachment_index].shift
+      track.start_point = [track.start_point[i] + shift[i] for i in range(3)]
+      track.g4_end_point = [track.g4_end_point[i] + shift[i] for i in range(3)]
+
+    #Shift passed on to tracks attached to this one. Only interrupted tracks with a TRIM track move their attachments
+    track.shift = [0.,0.,0.]
+
+    #Tracks with no TRIM track produce no TRIM vacancies and don't move, so their end point is their start point.
+    #Interrupted ones keep the G4 end point instead, so tracks attached to them stay where G4 put them
     if trim_idx < 0:
-      track.end_point = track.start_point
+      if track.is_interrupted:
+        track.end_point = track.g4_end_point
+      else:
+        track.end_point = track.start_point
+    else:
+      #Get trim file
+      trim_file = global_trim_file_handles[str(track.pdg)]
+
+      #Get vacancy clouds
+      xs,ys,zs = trim_file["xs_nm"][trim_idx],trim_file["ys_nm"][trim_idx],trim_file["zs_nm"][trim_idx]
+      nVacs = trim_file["nVacs"][trim_idx]
+
+      #PKA collisions in the library entry: positions, and the PKA energy just before each one
+      pka_xs,pka_ys,pka_zs = trim_file["pka_xs_nm"][trim_idx],trim_file["pka_ys_nm"][trim_idx],trim_file["pka_zs_nm"][trim_idx]
+      pka_energies_eV = trim_file["pka_energies_eV"][trim_idx]
+
+      #PKA endpoint is the last PKA collision in the library entry, unless G4 interrupted the track
+      end_x = np.array([pka_xs[-1]],dtype=np.float32)
+      end_y = np.array([pka_ys[-1]],dtype=np.float32)
+      end_z = np.array([pka_zs[-1]],dtype=np.float32)
+
+      #G4 interrupted this track (in-flight reaction or decay) at end_energy_MeV. Cut the TRIM track where the PKA reaches that energy
+      if track.is_interrupted:
+        end_energy_eV = track.end_energy_MeV*1e6
+
+        #First collision the PKA reaches below the end energy. Vacancies from it onward never happen
+        below = np.where(pka_energies_eV < end_energy_eV)[0]
+        if len(below) > 0:
+          k = below[0]
+          recoilNums = trim_file["recoilNums"][trim_idx]
+          cut_mask = recoilNums < k
+          xs,ys,zs,nVacs = xs[cut_mask],ys[cut_mask],zs[cut_mask],nVacs[cut_mask]
+
+          #The end energy is reached between the previous point and collision k. Interpolate linearly in energy.
+          #Before the first collision the previous point is the entry's start, at the origin with the entry's energy
+          if k > 0:
+            prev_x,prev_y,prev_z,prev_E = pka_xs[k-1],pka_ys[k-1],pka_zs[k-1],pka_energies_eV[k-1]
+          else:
+            prev_x,prev_y,prev_z,prev_E = 0.,0.,0.,trim_file["ionEnergy_eV"][trim_idx]
+          frac = (prev_E - end_energy_eV)/(prev_E - pka_energies_eV[k])
+          end_x = np.array([prev_x + frac*(pka_xs[k] - prev_x)],dtype=np.float32)
+          end_y = np.array([prev_y + frac*(pka_ys[k] - prev_y)],dtype=np.float32)
+          end_z = np.array([prev_z + frac*(pka_zs[k] - prev_z)],dtype=np.float32)
+
+
+      #Rotate vacancy clounds so pointed in target direction from default TRIM +1,0,0 direction
+      rotated_xs, rotated_ys, rotated_zs = getRotatedCoords(xs,ys,zs,track.direction[0],track.direction[1],track.direction[2])
+      rotated_end_x,rotated_end_y,rotated_end_z = getRotatedCoords(end_x,end_y,end_z,track.direction[0],track.direction[1],track.direction[2])
+
+      #Offset vacancy clouds so starts at track.start_point instead of (0,0,0)
+      offset_xs = rotated_xs + track.start_point[0]
+      offset_ys = rotated_ys + track.start_point[1]
+      offset_zs = rotated_zs + track.start_point[2]
+      offset_end_x = rotated_end_x[0] + track.start_point[0]
+      offset_end_y = rotated_end_y[0] + track.start_point[1]
+      offset_end_z = rotated_end_z[0] + track.start_point[2]
+
+      #Add end point (PKA endpoint) to track before moving on so we can access it on downstream tracks
+      track.end_point = [offset_end_x,offset_end_y,offset_end_z]
+
+      #Interrupted tracks pass on how far TRIM's end point is from G4's
+      if track.is_interrupted:
+        track.shift = [track.end_point[i] - track.g4_end_point[i] for i in range(3)]
+
+    #A lattice site is left empty where this segment starts (an atom knocked out, or destroyed in a reaction).
+    #TRIM tracks begin with the PKA already moving, so this vacancy isn't in them and is added here
+    #TODO: decide whether knocked-out host atoms that fail the efficiency cut should still leave a vacancy
+    if track.potential_vacancy:
+      offset_xs = np.append(offset_xs, np.float32(track.start_point[0]))
+      offset_ys = np.append(offset_ys, np.float32(track.start_point[1]))
+      offset_zs = np.append(offset_zs, np.float32(track.start_point[2]))
+      nVacs = np.append(nVacs, np.float32(1.))
+
+    #Nothing to place for this track
+    if len(offset_xs) == 0:
       continue
-
-    #Get trim file
-    trim_file = global_trim_file_handles[str(track.pdg)]
-
-    #Get vacancy clouds
-    xs,ys,zs = trim_file["xs_nm"][trim_idx],trim_file["ys_nm"][trim_idx],trim_file["zs_nm"][trim_idx]
-    #PKA endpoint is the last PKA collision in the library entry
-    end_x = np.array([trim_file["pka_xs_nm"][trim_idx][-1]],dtype=np.float32)
-    end_y = np.array([trim_file["pka_ys_nm"][trim_idx][-1]],dtype=np.float32)
-    end_z = np.array([trim_file["pka_zs_nm"][trim_idx][-1]],dtype=np.float32)
-
-    nVacs = trim_file["nVacs"][trim_idx]
-
-    #Rotate vacancy clounds so pointed in target direction from default TRIM +1,0,0 direction
-    rotated_xs, rotated_ys, rotated_zs = getRotatedCoords(xs,ys,zs,track.direction[0],track.direction[1],track.direction[2])
-    rotated_end_x,rotated_end_y,rotated_end_z = getRotatedCoords(end_x,end_y,end_z,track.direction[0],track.direction[1],track.direction[2])
-
-    #Offset vacancy clouds so starts at track.start_point instead of (0,0,0)
-    offset_xs = rotated_xs + track.start_point[0]
-    offset_ys = rotated_ys + track.start_point[1]
-    offset_zs = rotated_zs + track.start_point[2]
-    offset_end_x = rotated_end_x[0] + track.start_point[0]
-    offset_end_y = rotated_end_y[0] + track.start_point[1]
-    offset_end_z = rotated_end_z[0] + track.start_point[2]
-
-    #Add end point (PKA endpoint) to track before moving on so we can access it on downstream tracks
-    track.end_point = [offset_end_x,offset_end_y,offset_end_z]
 
     #Keep only vacancies within the FOV plus the PSF margin
     (xmin,xmax),(ymin,ymax),(zmin,zmax) = global_keep_bounds_nm
