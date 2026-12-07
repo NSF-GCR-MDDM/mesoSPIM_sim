@@ -29,6 +29,14 @@ if __name__ == "__main__":
   source_weights = {name: 1./(sampling_region["volume_cm3"]*params["run_time_days"]) for name,params in config["sources"].items()}
   plotHistUtils.plotOwnerEnergies(recoils,source_weights,os.path.join(plotFolder,"ion_energies.png"))
 
+  #TEST target_Z: site vacancies should all have a real Z, everything else -1
+  import collections
+  site_Zs = collections.Counter((int(t.pdg), int(t.target_Z)) for ev in recoils for t in ev.tracks if t.potential_vacancy)
+  other_Zs = collections.Counter(int(t.target_Z) for ev in recoils for t in ev.tracks if not t.potential_vacancy)
+  print("Site vacancy tracks, (pdg, target_Z): count:", dict(site_Zs))
+  print("Non-site tracks, target_Z: count:", dict(other_Zs))
+  print("Any site vacancy with target_Z < 1:", any(z < 1 for (pdg, z) in site_Zs))
+
   #########################################################
   ##Assign unique TRIM track indices to each recoil track##
   #########################################################

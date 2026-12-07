@@ -103,9 +103,6 @@ def loadConfig(filename):
   if not (0 < data["trim_params"]["energy_precision_frac"] < 1):
     print(f"Error! energy_precision_frac must be between 0 and 1, you put {data['trim_params']['energy_precision_frac']}")
     sys.exit(1)
-  if not (0 < data["trim_params"]["energy_precision_frac"] < 1):
-    print(f"Error! energy_precision_frac must be between 0 and 1, you put {data['trim_params']['energy_precision_frac']}")
-    sys.exit(1)
 
   ################################
   ##Validate color centers block##

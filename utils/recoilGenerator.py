@@ -19,7 +19,7 @@ class Event():
 class Track():
   def __init__(self,pdg,direction,energy_MeV,start_point,
                recoil_index,damage_index,attachment_index,
-               potential_vacancy,is_interrupted,end_energy_MeV,g4_end_point,
+               potential_vacancy,target_Z,is_interrupted,end_energy_MeV,g4_end_point,
                owner_pdg,owner_energy_MeV,owner_start_point,owner_direction):
     self.track_id = None #Assigned globally after all sources are merged
     self.recoil_index = recoil_index #Independent ion in the G4 recoilTree that owns this segment, used for labels
@@ -31,6 +31,7 @@ class Track():
     self.attachment_index = attachment_index #damage_index of the interrupted segment this one hangs from, -1 if none
 
     self.potential_vacancy = potential_vacancy #A lattice site is left empty where this segment starts
+    self.target_Z = target_Z #Z of the atom that left that site, -1 if potential_vacancy is false
     self.is_interrupted = is_interrupted #G4 ended this segment early (in-flight reaction or decay)
     self.end_energy_MeV = end_energy_MeV #Energy where G4 ended the segment, only meaningful if is_interrupted
     self.g4_end_point = g4_end_point #[x,y,z], in nm, where G4 ended the segment, only meaningful if is_interrupted
@@ -183,6 +184,7 @@ def eventSampler(idx):
         damage_index=valid_data["damageIndex"][track_idx],
         attachment_index=valid_data["attachmentSegmentIndex"][track_idx],
         potential_vacancy=valid_data["potentialVacancy"][track_idx],
+        target_Z=valid_data["targetZ"][track_idx],
         is_interrupted=valid_data["isInterrupted"][track_idx],
         end_energy_MeV=valid_data["endKE_MeV"][track_idx],
         g4_end_point=g4_end_point,
