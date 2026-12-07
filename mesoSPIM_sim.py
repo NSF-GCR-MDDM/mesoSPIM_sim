@@ -20,6 +20,8 @@ if __name__ == "__main__":
   #Get list of tracks to generate
   recoils, sampling_region = recoilGenerator.genRecoils(config)
 
+  #Diagnostic histogram of the owning ions' energies, saved to the current folder
+  plotHistUtils.plotOwnerEnergies(recoils,"ion_energies.png")
   #########################################################
   ##Assign unique TRIM track indices to each recoil track##
   #########################################################
@@ -31,9 +33,9 @@ if __name__ == "__main__":
   ##Sample TRIM tracks to generate list of vacancy coords, nVacancies, track IDs##
   ################################################################################
   vacancies, truth = trackGenerator.getTracks(recoils, sampling_region, config)
-  #Diagnostic histograms, saved to the current folder
-  plotHistUtils.plotVacanciesPerTrack(vacancies,truth,"vacancies_per_track.png")
-  plotHistUtils.plotTrackProfiles(vacancies,truth,"track_profiles.png")
+  #Diagnostic histograms, saved to the current folder. They use every vacancy, ignoring the FOV
+  plotHistUtils.plotVacanciesPerOwner(vacancies,truth,"vacancies_per_ion.png")
+  plotHistUtils.plotOwnerProfiles(vacancies,truth,"ion_profiles.png")
 
   #TODO: If we wanted here we could make some 1D hists of recoil spectra here
 

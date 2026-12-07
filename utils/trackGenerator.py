@@ -91,7 +91,7 @@ def trackSampler(recoil):
   
   #Vacancy coords for this event, along with track ID and # of vacancies
   #If we apply a non-zero vacancy_grid_size_nm in our config, we group vacancies into bins of the quoted size
-  event_xs, event_ys, event_zs, event_nVacs, event_track_ids = [], [], [], [], []
+  event_xs, event_ys, event_zs, event_nVacs, event_in_bounds, event_track_ids = [], [], [], [], [], []
   truth_rows = []
 
   #Look up tracks by damage_index, so attached tracks can find the track they hang from
@@ -195,10 +195,8 @@ def trackSampler(recoil):
     if len(offset_xs) == 0:
       continue
 
-    #Keep only vacancies within the FOV plus the PSF margin
-    (xmin,xmax),(ymin,ymax),(zmin,zmax) = global_keep_bounds_nm
-    keep_mask = (offset_xs >= xmin) & (offset_xs < xmax) & (offset_ys >= ymin) & (offset_ys < ymax) & (offset_zs >= zmin) & (offset_zs < zmax)
-    kept_xs, kept_ys, kept_zs, kept_nVacs = offset_xs[keep_mask], offset_ys[keep_mask], offset_zs[keep_mask], nVacs[keep_mask]
+    #Keep every vacancy. Whether it is within the FOV plus the PSF margin is flagged after binning, and only the image step drops the rest
+    kept_xs, kept_ys, kept_zs, kept_nVacs = offset_xs, offset_ys, offset_zs, nVacs
 
     #Bin onto the vacancy grid (origin at the FOV corner), summing vacancies per voxel. Positions become voxel centers
     #A grid size of 0 keeps exact positions
@@ -211,6 +209,10 @@ def trackSampler(recoil):
       kept_ys = (unique_voxels[:,1] + 0.5)*grid_nm
       kept_zs = (unique_voxels[:,2] + 0.5)*grid_nm
 
+    #Flag vacancies (voxel centers if binned) within the FOV plus the PSF margin
+    (xmin,xmax),(ymin,ymax),(zmin,zmax) = global_keep_bounds_nm
+    kept_in_bounds = (kept_xs >= xmin) & (kept_xs < xmax) & (kept_ys >= ymin) & (kept_ys < ymax) & (kept_zs >= zmin) & (kept_zs < zmax)
+
     #Store this track's vacancies, and its truth row if any were kept
     if len(kept_xs) > 0:
       event_xs.append(kept_xs)
@@ -218,7 +220,8 @@ def trackSampler(recoil):
       event_zs.append(kept_zs)
       event_nVacs.append(kept_nVacs)
       event_track_ids.append(np.full(len(kept_xs), track.track_id, dtype=np.int64))
-      truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV,track.start_point, track.direction))
+      truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV,track.start_point, track.direction,
+                         track.recoil_index, track.owner_pdg, track.owner_energy_MeV, track.owner_start_point, track.owner_direction))
 
   #Return this event's vacancies as flat arrays, or None if nothing landed in the FOV plus margin
   if not event_xs:
@@ -226,7 +229,8 @@ def trackSampler(recoil):
   vacancies = {"xs_nm": np.concatenate(event_xs).astype(np.float32),
                "ys_nm": np.concatenate(event_ys).astype(np.float32),
                "zs_nm": np.concatenate(event_zs).astype(np.float32),
-               "nVacs": np.concatenate(event_nVacs).astype(np.float32),
+               "nVacs": np.concatenate(event_nVacs).astype(np.float32),               
+               "in_bounds": np.concatenate(event_in_bounds),
                "track_ids": np.concatenate(event_track_ids)}
   return vacancies, truth_rows  
 
@@ -235,7 +239,7 @@ def trackSampler(recoil):
 ###########
 #Place every event's TRIM tracks, keep vacancies within the FOV plus the PSF margin, and bin them on the vacancy grid
 #Returns flat vacancy arrays sorted by (z, track_id), and truth arrays for every track that kept at least one vacancy
-def getTracks(recoils,sampling_region,config):
+def getTracks(recoils,sampling_region,config,apply_keep_bounds=True):
 
   #Get trim paths for the PDGs in our tracks. Files are named <pdg>.h5. Tracks without a TRIM file have trim_index -1
   trimFolder = config["trim_params"]["trim_folder"]
@@ -246,9 +250,11 @@ def getTracks(recoils,sampling_region,config):
     if os.path.exists(trimPath):
       trimPaths[pdg] = trimPath
 
-  #Keep vacancies within the FOV plus the PSF margin
+  #Keep vacancies within the FOV plus the PSF margin. Diagnostics turn this off to see whole ions
   margin_nm = sampling_region["psf_margin_nm"]
   keep_bounds_nm = [[-margin_nm, fov_nm+margin_nm] for fov_nm in sampling_region["fov_nm"]]
+  if not apply_keep_bounds:
+    keep_bounds_nm = [[-np.inf, np.inf]]*3
 
   #Place tracks and bin vacancies, one event per task
   with mp.Pool(processes=config["nThreads"],initializer=initTrackSampler,initargs=(trimPaths,config["vacancy_grid_size_nm"],keep_bounds_nm)) as pool:
@@ -258,7 +264,7 @@ def getTracks(recoils,sampling_region,config):
   vacancy_list = [vacancies for vacancies,truth_rows in results if vacancies is not None]
   all_truth_rows = [row for vacancies,truth_rows in results for row in truth_rows]
   if not vacancy_list:
-    print("Warning: no vacancies landed in the FOV")
+    print("Warning: no vacancies produced")
     return None, None
 
   #Flatten, then sort by z and then track ID, so each frame's entries are contiguous and each track is grouped within them
@@ -274,7 +280,12 @@ def getTracks(recoils,sampling_region,config):
            "pdgs": np.array([row[3] for row in all_truth_rows], dtype=np.int64),
            "energies_MeV": np.array([row[4] for row in all_truth_rows], dtype=np.float64),
            "start_points_nm": np.array([row[5] for row in all_truth_rows], dtype=np.float64), #(nTracks,3), after any attachment shift
-           "directions": np.array([row[6] for row in all_truth_rows], dtype=np.float64)} #(nTracks,3), unit vectors
+           "directions": np.array([row[6] for row in all_truth_rows], dtype=np.float64), #(nTracks,3), unit vectors
+           "owner_recoil_indices": np.array([row[7] for row in all_truth_rows], dtype=np.int64), #Owning ion's recoilIndex within its event
+           "owner_pdgs": np.array([row[8] for row in all_truth_rows], dtype=np.int64),
+           "owner_energies_MeV": np.array([row[9] for row in all_truth_rows], dtype=np.float64),
+           "owner_start_points_nm": np.array([row[10] for row in all_truth_rows], dtype=np.float64), #(nTracks,3)
+           "owner_directions": np.array([row[11] for row in all_truth_rows], dtype=np.float64)} #(nTracks,3)
 
-  print(f"Kept {len(vacancies['xs_nm'])} vacancy entries from {len(truth['track_ids'])} tracks")
+  print(f"{len(vacancies['xs_nm'])} vacancy entries from {len(truth['track_ids'])} tracks, {np.sum(vacancies['in_bounds'])} within the FOV plus PSF margin")
   return vacancies, truth

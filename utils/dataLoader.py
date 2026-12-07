@@ -7,8 +7,8 @@ import h5py
 #Load a G4 recoilTree (one event per entry, one vector element per recoil) into flat per-recoil numpy arrays, converted to internal units
 def loadRecoilTree(filename):
   with up.open(filename) as f:
-    arrs = f["recoilTree"].arrays(["historyNum","pdgCode","energy","x","y","z","u","v","w","time","recoilIndex","parentRecoilIndex"], library="ak")
-
+    arrs = f["recoilTree"].arrays(["historyNum","pdgCode","energy","x","y","z","u","v","w","time","recoilIndex","parent_recoilIndex","isBookkeeper"], library="ak")
+  
   #Number of recoils in each event, used to repeat historyNum once per recoil
   counts = ak.to_numpy(ak.num(arrs["energy"]))
 

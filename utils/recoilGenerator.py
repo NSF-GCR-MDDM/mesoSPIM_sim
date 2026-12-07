@@ -112,7 +112,7 @@ def genSourceRecoils(sourceName,sourceParams,sampling_region,config):
 
   print(f"{sourceName}: Generating recoils")
   tasks = range(n_events)
-    with mp.Pool(processes=config["nThreads"],initializer=initEventSampler,initargs=(sourceName,sampled_locs,data,recoil_data,sampled_event_ids),) as pool:
+  with mp.Pool(processes=config["nThreads"],initializer=initEventSampler,initargs=(sourceName,sampled_locs,data,recoil_data,sampled_event_ids),) as pool:
     results = list(tqdm.tqdm(pool.imap_unordered(eventSampler, tasks, chunksize=10),total=n_events))
 
   events = []
