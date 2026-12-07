@@ -29,14 +29,6 @@ if __name__ == "__main__":
   source_weights = {name: 1./(sampling_region["volume_cm3"]*params["run_time_days"]) for name,params in config["sources"].items()}
   plotHistUtils.plotOwnerEnergies(recoils,source_weights,os.path.join(plotFolder,"ion_energies.png"))
 
-  #TEST target_Z: site vacancies should all have a real Z, everything else -1
-  import collections
-  site_Zs = collections.Counter((int(t.pdg), int(t.target_Z)) for ev in recoils for t in ev.tracks if t.potential_vacancy)
-  other_Zs = collections.Counter(int(t.target_Z) for ev in recoils for t in ev.tracks if not t.potential_vacancy)
-  print("Site vacancy tracks, (pdg, target_Z): count:", dict(site_Zs))
-  print("Non-site tracks, target_Z: count:", dict(other_Zs))
-  print("Any site vacancy with target_Z < 1:", any(z < 1 for (pdg, z) in site_Zs))
-
   #########################################################
   ##Assign unique TRIM track indices to each recoil track##
   #########################################################
@@ -49,12 +41,35 @@ if __name__ == "__main__":
   ##Sample TRIM tracks to generate list of vacancy coords, nVacancies, track IDs##
   ################################################################################
   vacancies, truth = trackGenerator.getTracks(recoils, sampling_region, config)
+  #TEST: find vacancies far outside any physical position
+  far = np.max(np.abs(np.stack([vacancies["xs_nm"], vacancies["ys_nm"], vacancies["zs_nm"]], axis=1)), axis=1) > 1e8 #100 mm
+  print("Unbinned z range (um):", vacancies["zs_nm"].min()*1e-3, vacancies["zs_nm"].max()*1e-3)
+  print("Vacancies beyond 100 mm:", np.sum(far))
+  bad_ids = np.unique(vacancies["track_ids"][far])
+  for tid in bad_ids:
+    i = np.searchsorted(truth["track_ids"], tid)
+    print(f"  track {tid}: event {truth['event_ids'][i]}, pdg {truth['pdgs'][i]}, E {truth['energies_MeV'][i]:.4g} MeV, start {truth['start_points_nm'][i]}, nVacs far {np.sum(vacancies['track_ids'][far]==tid)}")
+  for ev in recoils:
+    if ev.event_id in set(truth["event_ids"][np.searchsorted(truth["track_ids"], bad_ids)]):
+      for t in ev.tracks:
+        print(f"    event {ev.event_id} dmg {t.damage_index} pdg {t.pdg} E {t.energy_MeV:.4g} attach {t.attachment_index} interrupted {t.is_interrupted} endE {t.end_energy_MeV:.4g} trim {t.trim_index}")
+
+  #TEST color centers
+  centers = trackGenerator.formColorCenters(vacancies, config)
+  print("Tracks with >=1 center:", len(np.unique(centers["track_ids"])), "of", len(truth["track_ids"]))
+
+  print("Vacancy Z counts:", dict(zip(*np.unique(vacancies["Zs"], return_counts=True))))
+
   #Diagnostic histograms, saved to the current folder. They use every vacancy, ignoring the FOV
   plotHistUtils.plotVacanciesPerOwner(vacancies,truth,source_weights,os.path.join(plotFolder,"vacancies_per_ion.png"))
   plotHistUtils.plotOwnerProfiles(vacancies,truth,source_weights,os.path.join(plotFolder,"ion_profiles_per_ion.png"),os.path.join(plotFolder,"ion_profiles_rate.png"))
-  
+
+  #Bin onto the vacancy grid for the PSF step
+  vacancies = trackGenerator.binVacancies(vacancies,sampling_region,config)
+
   print(f"{len(recoils)} events, {len(vacancies['xs_nm'])} vacancy entries, {len(truth['track_ids'])} tracks with vacancies")
-  print(f"z range of entries: {vacancies['zs_nm'].min()*1e-3:.1f} to {vacancies['zs_nm'].max()*1e-3:.1f} um")
+  
+  print(f"z range of entries: {vacancies['zs_nm'].min()*1e-3:.1f} to {vacancies['zs_nm'].max()*1e3:.1f} um")
   print("Tracks with vacancies by PDG:", dict(zip(*np.unique(truth["pdgs"], return_counts=True))))
 
   ##################################

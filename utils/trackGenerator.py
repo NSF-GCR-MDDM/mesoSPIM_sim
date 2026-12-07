@@ -4,6 +4,9 @@ import multiprocessing as mp
 import tqdm
 import os
 import h5py
+from scipy.spatial import cKDTree
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 #Globals that will be set within each worker
 global_trim_file_handles = {}
@@ -76,13 +79,11 @@ def getRotatedCoords(xs,ys,zs,u,v,w):
 ####################################
 ##INIT MULTITHREADED TRACK SAMPLER##
 ####################################
-def initTrackSampler(trim_paths,vacancy_grid_size_nm,keep_bounds_nm):
-  global global_trim_file_handles, global_vacancy_grid_size_nm, global_keep_bounds_nm
+def initTrackSampler(trim_paths):
+  global global_trim_file_handles
   global_trim_file_handles = {}
   for pdg, path in trim_paths.items():
     global_trim_file_handles[pdg] = h5py.File(path, 'r')
-  global_vacancy_grid_size_nm = vacancy_grid_size_nm
-  global_keep_bounds_nm = keep_bounds_nm #[[xmin,xmax],[ymin,ymax],[zmin,zmax]], the FOV plus the PSF margin
 
 ###############################
 ##MULTITHREADED TRACK SAMPLER##
@@ -91,7 +92,7 @@ def trackSampler(recoil):
   
   #Vacancy coords for this event, along with track ID and # of vacancies
   #If we apply a non-zero vacancy_grid_size_nm in our config, we group vacancies into bins of the quoted size
-  event_xs, event_ys, event_zs, event_nVacs, event_in_bounds, event_track_ids = [], [], [], [], [], []
+  event_xs, event_ys, event_zs, event_Zs, event_nVacs, event_track_ids = [], [], [], [], [], []
   truth_rows = []
 
   #Look up tracks by damage_index, so attached tracks can find the track they hang from
@@ -121,6 +122,7 @@ def trackSampler(recoil):
       offset_xs = np.empty(0, dtype=np.float32)
       offset_ys = np.empty(0, dtype=np.float32)
       offset_zs = np.empty(0, dtype=np.float32)
+      Zs = np.empty(0, dtype=np.uint8)
       nVacs = np.empty(0, dtype=np.float32)
     else:
       #Get trim file
@@ -128,6 +130,7 @@ def trackSampler(recoil):
 
       #Get vacancy clouds
       xs,ys,zs = trim_file["xs_nm"][trim_idx],trim_file["ys_nm"][trim_idx],trim_file["zs_nm"][trim_idx]
+      Zs = trim_file["displacedAtoms_Z"][trim_idx]
       nVacs = trim_file["nVacs"][trim_idx]
 
       #PKA collisions in the library entry: positions, and the PKA energy just before each one
@@ -149,7 +152,7 @@ def trackSampler(recoil):
           k = below[0]
           recoilNums = trim_file["recoilNums"][trim_idx]
           cut_mask = recoilNums < k
-          xs,ys,zs,nVacs = xs[cut_mask],ys[cut_mask],zs[cut_mask],nVacs[cut_mask]
+          xs,ys,zs,Zs,nVacs = xs[cut_mask],ys[cut_mask],zs[cut_mask],Zs[cut_mask],nVacs[cut_mask]
 
           #The end energy is reached between the previous point and collision k. Interpolate linearly in energy.
           #Before the first collision the previous point is the entry's start, at the origin with the entry's energy
@@ -189,58 +192,40 @@ def trackSampler(recoil):
       offset_xs = np.append(offset_xs, np.float32(track.start_point[0]))
       offset_ys = np.append(offset_ys, np.float32(track.start_point[1]))
       offset_zs = np.append(offset_zs, np.float32(track.start_point[2]))
+      Zs = np.append(Zs, np.uint8(track.target_Z))
       nVacs = np.append(nVacs, np.float32(1.))
 
     #Nothing to place for this track
     if len(offset_xs) == 0:
       continue
 
-    #Keep every vacancy. Whether it is within the FOV plus the PSF margin is flagged after binning, and only the image step drops the rest
-    kept_xs, kept_ys, kept_zs, kept_nVacs = offset_xs, offset_ys, offset_zs, nVacs
+    #Store this track's unbinned vacancies and its truth row. Binning and the FOV flag happen later in binVacancies
+    event_xs.append(offset_xs)
+    event_ys.append(offset_ys)
+    event_zs.append(offset_zs)
+    event_Zs.append(Zs)
+    event_nVacs.append(nVacs)
+    event_track_ids.append(np.full(len(offset_xs), track.track_id, dtype=np.int64))
+    truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV,track.start_point, track.direction,
+                       track.recoil_index, track.owner_pdg, track.owner_energy_MeV, track.owner_start_point, track.owner_direction))
 
-    #Bin onto the vacancy grid (origin at the FOV corner), summing vacancies per voxel. Positions become voxel centers
-    #A grid size of 0 keeps exact positions
-    grid_nm = global_vacancy_grid_size_nm
-    if grid_nm > 0 and len(kept_xs) > 0:
-      voxels = np.floor(np.stack([kept_xs, kept_ys, kept_zs], axis=1)/grid_nm).astype(np.int64)
-      unique_voxels, inverse = np.unique(voxels, axis=0, return_inverse=True)
-      kept_nVacs = np.bincount(inverse.ravel(), weights=kept_nVacs)
-      kept_xs = (unique_voxels[:,0] + 0.5)*grid_nm
-      kept_ys = (unique_voxels[:,1] + 0.5)*grid_nm
-      kept_zs = (unique_voxels[:,2] + 0.5)*grid_nm
-
-    #Flag vacancies (voxel centers if binned) within the FOV plus the PSF margin
-    (xmin,xmax),(ymin,ymax),(zmin,zmax) = global_keep_bounds_nm
-    kept_in_bounds = (kept_xs >= xmin) & (kept_xs < xmax) & (kept_ys >= ymin) & (kept_ys < ymax) & (kept_zs >= zmin) & (kept_zs < zmax)
-
-    #Store this track's vacancies, and its truth row if any were kept
-    if len(kept_xs) > 0:
-      event_xs.append(kept_xs)
-      event_ys.append(kept_ys)
-      event_zs.append(kept_zs)
-      event_nVacs.append(kept_nVacs)
-      event_in_bounds.append(kept_in_bounds)
-      event_track_ids.append(np.full(len(kept_xs), track.track_id, dtype=np.int64))
-      truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV,track.start_point, track.direction,
-                         track.recoil_index, track.owner_pdg, track.owner_energy_MeV, track.owner_start_point, track.owner_direction))
-
-  #Return this event's vacancies as flat arrays, or None if nothing landed in the FOV plus margin
+  #Return this event's vacancies as flat arrays, or None if it made none
   if not event_xs:
     return None, truth_rows
   vacancies = {"xs_nm": np.concatenate(event_xs).astype(np.float32),
                "ys_nm": np.concatenate(event_ys).astype(np.float32),
                "zs_nm": np.concatenate(event_zs).astype(np.float32),
-               "nVacs": np.concatenate(event_nVacs).astype(np.float32),               
-               "in_bounds": np.concatenate(event_in_bounds),
+               "Zs": np.concatenate(event_Zs).astype(np.uint8),
+               "nVacs": np.concatenate(event_nVacs).astype(np.float32),
                "track_ids": np.concatenate(event_track_ids)}
-  return vacancies, truth_rows  
+  return vacancies, truth_rows
 
 ###########
 ##MAIN FN##
 ###########
-#Place every event's TRIM tracks, keep vacancies within the FOV plus the PSF margin, and bin them on the vacancy grid
-#Returns flat vacancy arrays sorted by (z, track_id), and truth arrays for every track that kept at least one vacancy
-def getTracks(recoils,sampling_region,config,apply_keep_bounds=True):
+#Place every event's TRIM tracks
+#Returns flat unbinned vacancy arrays, and truth arrays for every track with at least one vacancy
+def getTracks(recoils,sampling_region,config):
 
   #Get trim paths for the PDGs in our tracks. Files are named <pdg>.h5. Tracks without a TRIM file have trim_index -1
   trimFolder = config["trim_params"]["trim_folder"]
@@ -251,14 +236,8 @@ def getTracks(recoils,sampling_region,config,apply_keep_bounds=True):
     if os.path.exists(trimPath):
       trimPaths[pdg] = trimPath
 
-  #Keep vacancies within the FOV plus the PSF margin. Diagnostics turn this off to see whole ions
-  margin_nm = sampling_region["psf_margin_nm"]
-  keep_bounds_nm = [[-margin_nm, fov_nm+margin_nm] for fov_nm in sampling_region["fov_nm"]]
-  if not apply_keep_bounds:
-    keep_bounds_nm = [[-np.inf, np.inf]]*3
-
-  #Place tracks and bin vacancies, one event per task
-  with mp.Pool(processes=config["nThreads"],initializer=initTrackSampler,initargs=(trimPaths,config["vacancy_grid_size_nm"],keep_bounds_nm)) as pool:
+  #Place tracks, one event per task
+  with mp.Pool(processes=config["nThreads"],initializer=initTrackSampler,initargs=(trimPaths,)) as pool:
     results = list(tqdm.tqdm(pool.imap_unordered(trackSampler, recoils, chunksize=50), total=len(recoils)))
 
   #Combine events
@@ -270,8 +249,6 @@ def getTracks(recoils,sampling_region,config,apply_keep_bounds=True):
 
   #Flatten, then sort by z and then track ID, so each frame's entries are contiguous and each track is grouped within them
   vacancies = {key: np.concatenate([v[key] for v in vacancy_list]) for key in vacancy_list[0].keys()}
-  sort_indices = np.lexsort((vacancies["track_ids"], vacancies["zs_nm"]))
-  vacancies = {key: val[sort_indices] for key, val in vacancies.items()}
 
   #Truth arrays, one entry per track that kept at least one vacancy, sorted by track ID for lookups
   all_truth_rows.sort(key=lambda row: row[0])
@@ -288,5 +265,109 @@ def getTracks(recoils,sampling_region,config,apply_keep_bounds=True):
            "owner_start_points_nm": np.array([row[10] for row in all_truth_rows], dtype=np.float64), #(nTracks,3)
            "owner_directions": np.array([row[11] for row in all_truth_rows], dtype=np.float64)} #(nTracks,3)
 
-  print(f"{len(vacancies['xs_nm'])} vacancy entries from {len(truth['track_ids'])} tracks, {np.sum(vacancies['in_bounds'])} within the FOV plus PSF margin")
+  print(f"{len(vacancies['xs_nm'])} vacancies from {len(truth['track_ids'])} tracks")
   return vacancies, truth
+
+#Bin vacancies onto the vacancy grid (origin at the FOV corner) separately for each track, summing nVacs per voxel. Positions become voxel centers
+#A grid size of 0 keeps exact positions. Flags entries within the FOV plus the PSF margin, and sorts by z then track ID
+#so each frame's entries are contiguous and each track is grouped within them
+def binVacancies(vacancies,sampling_region,config,apply_keep_bounds=True):
+  xs, ys, zs = vacancies["xs_nm"], vacancies["ys_nm"], vacancies["zs_nm"]
+  nVacs, track_ids = vacancies["nVacs"], vacancies["track_ids"]
+
+  #Key on track ID as well as voxel, so tracks sharing a voxel stay separate entries and keep their labels
+  grid_nm = config["vacancy_grid_size_nm"]
+  if grid_nm > 0 and len(xs) > 0:
+    voxels = np.floor(np.stack([xs, ys, zs], axis=1)/grid_nm).astype(np.int64)
+    keys = np.concatenate([track_ids[:,None], voxels], axis=1)
+    unique_keys, inverse = np.unique(keys, axis=0, return_inverse=True)
+    nVacs = np.bincount(inverse.ravel(), weights=nVacs)
+    track_ids = unique_keys[:,0]
+    xs = (unique_keys[:,1] + 0.5)*grid_nm
+    ys = (unique_keys[:,2] + 0.5)*grid_nm
+    zs = (unique_keys[:,3] + 0.5)*grid_nm
+
+  #Flag entries (voxel centers if binned) within the FOV plus the PSF margin. Diagnostics turn this off to see whole ions
+  margin_nm = sampling_region["psf_margin_nm"]
+  keep_bounds_nm = [[-margin_nm, fov_nm+margin_nm] for fov_nm in sampling_region["fov_nm"]]
+  if not apply_keep_bounds:
+    keep_bounds_nm = [[-np.inf, np.inf]]*3
+  (xmin,xmax),(ymin,ymax),(zmin,zmax) = keep_bounds_nm
+  in_bounds = (xs >= xmin) & (xs < xmax) & (ys >= ymin) & (ys < ymax) & (zs >= zmin) & (zs < zmax)
+
+  binned = {"xs_nm": xs.astype(np.float32),
+            "ys_nm": ys.astype(np.float32),
+            "zs_nm": zs.astype(np.float32),
+            "nVacs": nVacs.astype(np.float32),
+            "in_bounds": in_bounds,
+            "track_ids": track_ids.astype(np.int64)}
+  sort_indices = np.lexsort((binned["track_ids"], binned["zs_nm"]))
+  binned = {key: val[sort_indices] for key, val in binned.items()}
+
+  print(f"{len(binned['xs_nm'])} binned entries, {np.sum(binned['in_bounds'])} within the FOV plus PSF margin")
+  return binned
+
+#Groups of vacancies that form a visible color center. Vacancies of the species in visible_patterns that are closer than
+#aggregation_radius_nm are linked, and linked vacancies form one group (A near B and B near C puts A, B and C together).
+#Returns the member indices of each group whose sorted Z composition matches one of visible_patterns
+def getCenterGroups(xs,ys,zs,Zs,aggregation_radius_nm,visible_patterns):
+  #Only species that appear in some pattern take part in grouping
+  pattern_species = sorted(set(Z for pattern in visible_patterns for Z in pattern))
+  idx = np.where(np.isin(Zs, pattern_species))[0]
+  if len(idx) == 0:
+    return []
+
+  #Link vacancies within the aggregation radius, then find connected groups. With no links every vacancy is its own group
+  positions = np.stack([xs[idx], ys[idx], zs[idx]], axis=1)
+  pairs = cKDTree(positions).query_pairs(aggregation_radius_nm, output_type="ndarray")
+  links = coo_matrix((np.ones(len(pairs)), (pairs[:,0], pairs[:,1])), shape=(len(idx), len(idx)))
+  nGroups, group_labels = connected_components(links, directed=False)
+
+  #Sort by group label so each group's members are contiguous, then check groups whose size matches some pattern
+  visible_set = set(tuple(pattern) for pattern in visible_patterns)
+  pattern_sizes = list(set(len(pattern) for pattern in visible_patterns))
+  group_sizes = np.bincount(group_labels, minlength=nGroups)
+  group_starts = np.concatenate([[0], np.cumsum(group_sizes)[:-1]])
+  order = np.argsort(group_labels, kind="stable")
+  groups = []
+  for g in np.where(np.isin(group_sizes, pattern_sizes))[0]:
+    members = idx[order[group_starts[g]:group_starts[g] + group_sizes[g]]]
+    if tuple(sorted(Zs[members].tolist())) in visible_set:
+      groups.append(members)
+  return groups
+
+#Turn vacancies into color centers, grouping each track separately. Each visible group becomes one center at its centroid.
+#Without a color_centers block every vacancy is its own center
+def formColorCenters(vacancies,config):
+  if "color_centers" not in config:
+    return {"xs_nm": vacancies["xs_nm"],
+            "ys_nm": vacancies["ys_nm"],
+            "zs_nm": vacancies["zs_nm"],
+            "nCenters": vacancies["nVacs"],
+            "track_ids": vacancies["track_ids"]}
+  aggregation_radius_nm = config["color_centers"]["aggregation_radius_nm"]
+  visible_patterns = config["color_centers"]["visible_patterns"]
+
+  #Sort by track ID so each track's vacancies are contiguous
+  order = np.argsort(vacancies["track_ids"], kind="stable")
+  xs, ys, zs = vacancies["xs_nm"][order], vacancies["ys_nm"][order], vacancies["zs_nm"][order]
+  Zs, track_ids = vacancies["Zs"][order], vacancies["track_ids"][order]
+  unique_ids, track_starts = np.unique(track_ids, return_index=True)
+  track_ends = np.append(track_starts[1:], len(track_ids))
+
+  center_xs, center_ys, center_zs, center_track_ids = [], [], [], []
+  for track_id, start, end in zip(unique_ids, track_starts, track_ends):
+    groups = getCenterGroups(xs[start:end], ys[start:end], zs[start:end], Zs[start:end], aggregation_radius_nm, visible_patterns)
+    for members in groups:
+      center_xs.append(xs[start:end][members].mean())
+      center_ys.append(ys[start:end][members].mean())
+      center_zs.append(zs[start:end][members].mean())
+      center_track_ids.append(track_id)
+
+  centers = {"xs_nm": np.array(center_xs, dtype=np.float32),
+             "ys_nm": np.array(center_ys, dtype=np.float32),
+             "zs_nm": np.array(center_zs, dtype=np.float32),
+             "nCenters": np.ones(len(center_xs), dtype=np.float32),
+             "track_ids": np.array(center_track_ids, dtype=np.int64)}
+  print(f"{len(center_xs)} color centers from {len(xs)} vacancies")
+  return centers
