@@ -10,7 +10,7 @@
       "type": "external",
       "filename": "data/sources/thermals.root",
       "events_per_cm3_per_day": 4.51e7,
-      "run_time_days": 0.04,
+      "run_time_days": 0.007,
       "sampling": "uniform"
     }
   },
@@ -22,6 +22,7 @@
     "energy_precision_frac": 0.02                               //TRIM tracks are sampled within +-this fraction of the recoil energy
   },
 
+  //
   "color_centers": {
     "aggregation_radius_nm": 1.0,
     "visible_patterns": [[9,9],[9,9,9]]   //F2 and F3+
@@ -37,14 +38,20 @@
     "image_size_pixels": [4096,2304],                           //y,x - If not specified will use defaults associated with camera
     "excitation_wavelength_nm": 445,                            //Used for theoretical estimates of PSF
     "emission_wavelength_nm": 600,                              //Used for theoretical estimates of the PSF
-    "slice_depth_um": 12.0,                                     //Light sheet thickness
-    "psf_sigma_xy_nm": 1060,    //sigma, from QD lateral FWHM 2.5 um (x and y averaged)
-    "psf_sigma_z_nm": 4760,     //sigma, from QD axial FWHM 11.2 um (QDs 0-30 um from start)
-    "num_slices_z": 1,                                          //How many z-slices to image. Frames start at the FOV corner
-    "exposure_time_sec": 40.0,                                  //For noise model currently, later could also scale signal based on this and laser intensity
+    "slice_depth_um": 10.0,                                     //Light sheet thickness
+    "psf_sigma_xy_nm": 2500,    //sigma, from QD lateral FWHM 2.5 um (x and y averaged)
+    "psf_sigma_z_nm": 8450,     //sigma, from QD axial FWHM 11.2 um (QDs 0-30 um from start)
+    "num_slices_z": 201,                                          //How many z-slices to image. Frames start at the FOV corner
+    "exposure_time_sec": 5.8,                                  //For noise model currently, later could also scale signal based on this and laser intensity
     "enable_psf_blur": true,                                    //Flag to enable/disable PSF smearing
-    "enable_dark_current": false,                               //Flag to add exposure-dependent noise
-    "enable_readout_noise": false,                              //Flag to enable readout-noise
-    "detected_photons_per_CC": 50                               //Scaling factor from nVacs to # detected ADC counts, derived from data
+    "enable_dark_current": true,                               //Flag to add exposure-dependent noise. Off: included in the measured readout_noise
+    "enable_readout_noise": true,                               //Flag to enable readout-noise
+    "readout_noise": 3.34,                                      //ADC. Measured total pixel noise (MAD sigma), frame-count weighted average of 0704 data
+    "camera_offset_adc": 199,                                   //ADC. Measured baseline of 0704 data (no RI fluid, no background above offset)
+    "enable_shot_noise": true,                                  //Poisson noise on signal photoelectrons
+    "gain_adc_per_e": 9.35,                                     //ADC per photoelectron. Orca-Quest 0.107 e-/ADC, ultra-quiet scan
+    "background_e_per_pixel": 0.1,                              //Light background, electrons/pixel/frame. Rough, from 0704 1-pe peak height
+    "detected_photons_per_CC": 15                               //Scaling factor from nVacs to # detected ADC counts, derived from data
+    
   }
 }
