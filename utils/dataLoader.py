@@ -24,7 +24,8 @@ def loadRecoilTree(filename):
   data["w"] = ak.to_numpy(ak.flatten(arrs["w"]))
   data["time_sec"] = ak.to_numpy(ak.flatten(arrs["time"]))*1e-9 #ns to s
   data["recoilIndex"] = ak.to_numpy(ak.flatten(arrs["recoilIndex"]))
-  data["parentRecoilIndex"] = ak.to_numpy(ak.flatten(arrs["parentRecoilIndex"]))
+  data["parentRecoilIndex"] = ak.to_numpy(ak.flatten(arrs["parent_recoilIndex"]))
+  data["isBookkeeper"] = ak.to_numpy(ak.flatten(arrs["isBookkeeper"]))
 
   print(f"Loaded {filename}")
   return data
@@ -47,7 +48,7 @@ def loadMaxEnergiesByPDG(filename):
     arrs = f["damageTree"].arrays(["pdgCode","energy"], library="np")
   pdgs = arrs["pdgCode"]
   energies_MeV = arrs["energy"]
-  
+
   max_energies = {}
   for pdg in np.unique(pdgs):
     max_energies[int(pdg)] = energies_MeV[pdgs == pdg].max()

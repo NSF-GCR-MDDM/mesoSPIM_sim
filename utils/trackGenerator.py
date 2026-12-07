@@ -118,6 +118,10 @@ def trackSampler(recoil):
         track.end_point = track.g4_end_point
       else:
         track.end_point = track.start_point
+      offset_xs = np.empty(0, dtype=np.float32)
+      offset_ys = np.empty(0, dtype=np.float32)
+      offset_zs = np.empty(0, dtype=np.float32)
+      nVacs = np.empty(0, dtype=np.float32)
     else:
       #Get trim file
       trim_file = global_trim_file_handles[str(track.pdg)]
@@ -214,7 +218,7 @@ def trackSampler(recoil):
       event_zs.append(kept_zs)
       event_nVacs.append(kept_nVacs)
       event_track_ids.append(np.full(len(kept_xs), track.track_id, dtype=np.int64))
-      truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV))
+      truth_rows.append((track.track_id, recoil.event_id, recoil.source, track.pdg, track.energy_MeV,track.start_point, track.direction))
 
   #Return this event's vacancies as flat arrays, or None if nothing landed in the FOV plus margin
   if not event_xs:
@@ -268,7 +272,9 @@ def getTracks(recoils,sampling_region,config):
            "event_ids": np.array([row[1] for row in all_truth_rows], dtype=np.int64),
            "sources": np.array([row[2] for row in all_truth_rows]),
            "pdgs": np.array([row[3] for row in all_truth_rows], dtype=np.int64),
-           "energies_MeV": np.array([row[4] for row in all_truth_rows], dtype=np.float64)}
+           "energies_MeV": np.array([row[4] for row in all_truth_rows], dtype=np.float64),
+           "start_points_nm": np.array([row[5] for row in all_truth_rows], dtype=np.float64), #(nTracks,3), after any attachment shift
+           "directions": np.array([row[6] for row in all_truth_rows], dtype=np.float64)} #(nTracks,3), unit vectors
 
   print(f"Kept {len(vacancies['xs_nm'])} vacancy entries from {len(truth['track_ids'])} tracks")
   return vacancies, truth
